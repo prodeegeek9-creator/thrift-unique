@@ -829,8 +829,26 @@ export function petInviteMessage({ store, browseUrl }) {
 //   ctx       { store, phone, now }  phone: the chat's own number, digits only
 //   null      not ours: nobody asked to sell a pet and nothing is in progress
 //   action    { type: 'pet_listing', listing: {…}, images: [{ url, mimetype }] }
+// "(ref ABC234)": the site adds the code of a referral link the seller opened to
+// the Sell page's WhatsApp message. It is taken off the message and sent with
+// the listing, so the sign-up counts for whoever shared the link.
+const REF_IN = /\s*\(ref[:\s#-]+([A-HJ-NP-Z2-9]{6})\)/i;
+export function referralIn(body) {
+  const m = REF_IN.exec(String(body ?? ''));
+  return m ? { code: m[1].toUpperCase(), rest: String(body).replace(m[0], '').trim() } : null;
+}
+
 export function petIntakeStep(conversation, message, ctx = {}) {
   const store = ctx.store ?? 'the store';
+  const ref = referralIn(message?.body);
+  if (ref) message = { ...message, body: ref.rest };
+  const out = petIntakeTurn(conversation, message, ctx, store);
+  // Kept on the draft until the listing is sent.
+  if (ref && out?.draft && out.state !== 'idle') out.draft = { ...out.draft, ref: ref.code };
+  return out;
+}
+
+function petIntakeTurn(conversation, message, ctx, store) {
   const live =
     conversation && PET_STATES.includes(conversation.state) && !petStale(conversation, ctx)
       ? conversation
@@ -1448,6 +1466,8 @@ function submit(draft) {
         whatsapp: draft.whatsapp,
         // The pet's own name, when the seller gave one ("Zoe is her name").
         ...(draft.petName ? { name: draft.petName } : {}),
+        // The referral link they came from, if any (see referralIn).
+        ...(draft.ref ? { referral_code: draft.ref } : {}),
       },
       images: draft.images,
       // Photos of the parents: shown after the pet's own, checked for repeats like them.

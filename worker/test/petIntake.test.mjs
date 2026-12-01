@@ -33,6 +33,7 @@ import {
   ageInWeeks,
   isYoungPuppy,
   petParentsDone,
+  referralIn,
 } from '../lib/petIntake.js';
 import { detailsPrompt } from '../lib/petDetails.js';
 import { STALE_AFTER_HOURS } from '../lib/bot.js';
@@ -1250,4 +1251,18 @@ test("a parent photo already on the site is not used either: new photos of the p
   assert.equal(some.state, 'pet_name');
   assert.deepEqual(some.draft.parentImages.map((i) => i.stored), ['dad']);
   assert.match(some.replies[0], /This parent photo is already on PuppyPlace[\s\S]*The parent photo will show at the end/);
+});
+
+// ── REFERRALS ────────────────────────────────────────────────────────────────
+
+test('a referral code the Sell page added goes with the listing, and is not read as an answer', () => {
+  assert.deepEqual(referralIn('Hi PuppyPlace, I want to sell my dog. (ref ABC234)'), { code: 'ABC234', rest: 'Hi PuppyPlace, I want to sell my dog.' });
+  for (const body of ['I need a reference', 'ref please', 'Boerboel', '(ref 12)']) assert.equal(referralIn(body), null, body);
+  const start = petIntakeStep(null, say('Hi PuppyPlace, I want to sell my dog. (ref ABC234)'), ctx);
+  assert.equal(start.state, 'pet_breed');
+  assert.equal(start.draft.ref, 'ABC234');
+  // Kept through the answers, and sent with the listing.
+  const out = run([say('Hi PuppyPlace, I want to sell my dog. (ref abc234)'), ...DOG.slice(1), say('YES')]);
+  assert.equal(out.at(-1).action.listing.referral_code, 'ABC234');
+  assert.equal(run([...DOG, say('YES')]).at(-1).action.listing.referral_code, undefined);
 });
