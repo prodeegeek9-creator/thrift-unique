@@ -10,7 +10,7 @@
 import { require_ } from '../lib/env.js';
 import { db } from '../lib/supabase.js';
 import { petReminderDue, petReminderMessage, REMIND_AFTER_HOURS, PHOTOS_WAIT_HOURS } from '../lib/petIntake.js';
-import { say } from './waha.js';
+import { say, petListingsPaused } from './waha.js';
 
 const TENANT_COLUMNS = 'id,slug,name,status,waha_session,waha_status,billing_status,whatsapp_number';
 
@@ -35,7 +35,8 @@ export async function remindPetSellers(env, { now = new Date(), limit = 50 } = {
       const tenant = await db(cfg).one('tenants', `id=eq.${row.tenant_id}&select=${TENANT_COLUMNS}`);
       const on = tenant && (await db(cfg).one('tenant_features', `tenant_id=eq.${tenant.id}&flag=eq.pet_listings&select=enabled`));
       const ok = tenant && on?.enabled && tenant.waha_session && tenant.status !== 'suspended' && tenant.billing_status !== 'paused';
-      tenants.set(row.tenant_id, ok ? tenant : null);
+      // Not while listings are paused: the seller has been told they will hear when it is back.
+      tenants.set(row.tenant_id, ok && !(await petListingsPaused(cfg, tenant)) ? tenant : null);
     }
     const tenant = tenants.get(row.tenant_id);
     if (!tenant) {

@@ -73,6 +73,7 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     pet_listings: ['tenant_id', 'slug'],
     pet_invites: ['tenant_id', 'phone'],
     pet_resends: 'id',
+    pet_waitlist: ['tenant_id', 'chat_id'],
     consignor_accounts: ['tenant_id', 'seller_chat_id'],
     payment_problems: ['kind', 'key'],
     web_signup_codes: 'code',
@@ -84,6 +85,7 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
 
   // Column defaults the real tables have, which the code reads back.
   const defaults = {
+    pet_waitlist: () => ({ status: 'pending', attempts: 0, error: null, sent_at: null }),
     consignor_account_changes: () => ({ id: crypto.randomUUID(), requested_at: new Date().toISOString(), status: 'pending', store_decision: 'pending' }),
     listing_drafts: () => ({ id: crypto.randomUUID(), status: 'awaiting_photos', flags: [], missing_shots: [], extracted: {}, updated_at: new Date().toISOString() }),
   };
