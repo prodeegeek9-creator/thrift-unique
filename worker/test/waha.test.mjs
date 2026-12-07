@@ -7,6 +7,7 @@ import { sendPetResends } from '../routes/petResends.js';
 import { notifyLivePets } from '../routes/petListings.js';
 import { remindPetSellers } from '../routes/petReminders.js';
 import { ensurePetCallEvents } from '../routes/petCalls.js';
+import { alertPetWaitlist } from '../routes/petWaitlist.js';
 import { makeFakeSupabase, installFetch, env, SUPABASE_URL } from './fake-supabase.mjs';
 import { mediaRequest } from '../lib/media.js';
 
@@ -3732,6 +3733,141 @@ test("a parent photo already on the site is refused, and the seller asked for a 
     await toPetStore([fromConsignor('skip'), fromConsignor('Ade'), fromConsignor('yes'), fromConsignor('yes')]);
     assert.equal(petSite.received.length, 1);
     assert.equal(petSite.received[0].body.parent_photos, undefined);
+  } finally {
+    restore();
+  }
+});
+
+// ── PAUSING LISTINGS, AND SAYING WHEN THEY ARE BACK ──────────────────────────
+
+function pausedSeed(paused = true) {
+  const seed = petSeed();
+  seed.tenant_features.push({ tenant_id: TENANT, flag: 'pet_listings_paused', enabled: paused });
+  return { ...seed, pet_waitlist: [], pet_invites: [] };
+}
+
+test('while listings are paused, a seller is told once, kept on the waitlist, and nothing is sent to the site', async () => {
+  const supabase = makeFakeSupabase(pausedSeed());
+  const waha = makeFakeWaha();
+  const petSite = makeFakePetSite();
+  const restore = installFetch({ supabase, waha, tokens: TOKENS, petSite });
+
+  try {
+    await toPetStore([fromConsignor('Hi PuppyPlace, I want to sell my dog.')]);
+    assert.equal(waha.sent.length, 1);
+    assert.equal(waha.sent[0].chatId, CONSIGNOR_CHAT);
+    assert.equal(waha.sent[0].session, STORE_SESSION);
+    assert.match(waha.sent[0].text, /listing pets on PuppyPlace isn't available right now/);
+    assert.match(waha.sent[0].text, /I'll message you here as soon as listing is back on/);
+    assert.match(waha.sent[0].text, /https:\/\/pets\.test\/pets\.html/);
+    assert.doesNotMatch(waha.sent[0].text, /kept the answers/);
+
+    assert.equal(supabase.tables.pet_waitlist.length, 1);
+    assert.equal(supabase.tables.pet_waitlist[0].chat_id, CONSIGNOR_CHAT);
+    assert.equal(supabase.tables.pet_waitlist[0].status, 'pending');
+    // The conversation was never started.
+    assert.ok(!supabase.tables.bot_conversations.some((c) => String(c.state).startsWith('pet_')));
+
+    // Asking again straight away (or a burst of photos) gets no second copy.
+    await toPetStore([fromConsignor('sell'), fromConsignor('I want to sell my puppies')]);
+    assert.equal(waha.sent.length, 1);
+    assert.equal(supabase.tables.pet_waitlist.length, 1);
+    assert.equal(petSite.received.length, 0);
+
+    // Still paused: the sweep sends nothing and leaves them waiting.
+    assert.equal(await alertPetWaitlist(inviteEnv()), null);
+    assert.equal(waha.sent.length, 1);
+    assert.equal(supabase.tables.pet_waitlist[0].status, 'pending');
+  } finally {
+    restore();
+  }
+});
+
+test('a seller partway through when listings pause keeps their answers and hears so', async () => {
+  const supabase = makeFakeSupabase({
+    ...pausedSeed(),
+    bot_conversations: [{ tenant_id: TENANT, chat_id: CONSIGNOR_CHAT, state: 'pet_age', draft: { type: 'Dog', breed: 'Boerboel', images: [] }, updated_at: new Date().toISOString(), paused_until: null }],
+  });
+  const waha = makeFakeWaha();
+  const restore = installFetch({ supabase, waha, tokens: TOKENS, petSite: makeFakePetSite() });
+
+  try {
+    await toPetStore([fromConsignor('10 weeks')]);
+    assert.equal(waha.sent.length, 1);
+    assert.match(waha.sent[0].text, /isn't available right now/);
+    assert.match(waha.sent[0].text, /kept the answers you've already given/);
+    const convo = supabase.tables.bot_conversations.find((c) => c.chat_id === CONSIGNOR_CHAT);
+    assert.equal(convo.state, 'pet_age');
+    assert.equal(convo.draft.breed, 'Boerboel');
+    assert.equal(supabase.tables.pet_waitlist.length, 1);
+  } finally {
+    restore();
+  }
+});
+
+test('turning the pause off tells everybody waiting once, and the next SELL starts a listing', async () => {
+  const supabase = makeFakeSupabase(pausedSeed());
+  const waha = makeFakeWaha();
+  const petSite = makeFakePetSite();
+  const restore = installFetch({ supabase, waha, tokens: TOKENS, petSite });
+
+  try {
+    await toPetStore([fromConsignor('I want to sell my dog')]);
+    supabase.tables.tenant_features.find((f) => f.flag === 'pet_listings_paused').enabled = false;
+
+    assert.deepEqual(await alertPetWaitlist(inviteEnv()), { sent: 1, failed: 0, waiting: 0 });
+    assert.equal(waha.sent.length, 2);
+    assert.equal(waha.sent[1].chatId, CONSIGNOR_CHAT);
+    assert.match(waha.sent[1].text, /Listing pets on PuppyPlace is back on/);
+    assert.match(waha.sent[1].text, /Reply \*SELL\* to start/);
+    assert.equal(supabase.tables.pet_waitlist[0].status, 'sent');
+    assert.ok(supabase.tables.pet_waitlist[0].sent_at);
+
+    // Nobody is told twice.
+    assert.equal(await alertPetWaitlist(inviteEnv()), null);
+    assert.equal(waha.sent.length, 2);
+
+    // And listing works again.
+    await toPetStore([fromConsignor('SELL')]);
+    assert.ok(waha.sent.length > 2);
+    assert.ok(waha.sent.slice(2).every((m) => !/isn't available/.test(m.text)));
+    assert.ok(supabase.tables.bot_conversations.some((c) => c.chat_id === CONSIGNOR_CHAT && String(c.state).startsWith('pet_')));
+  } finally {
+    restore();
+  }
+});
+
+test('somebody told in an earlier pause is told again when a later pause ends', async () => {
+  const supabase = makeFakeSupabase({
+    ...pausedSeed(),
+    pet_waitlist: [{ id: 'w1', tenant_id: TENANT, chat_id: CONSIGNOR_CHAT, phone: null, status: 'sent', attempts: 1, error: null, created_at: '2026-10-01T10:00:00Z', told_at: '2026-10-01T10:00:00Z', sent_at: '2026-10-02T10:00:00Z' }],
+  });
+  const waha = makeFakeWaha();
+  const restore = installFetch({ supabase, waha, tokens: TOKENS, petSite: makeFakePetSite() });
+
+  try {
+    await toPetStore([fromConsignor('I want to sell my dog')]);
+    assert.equal(waha.sent.length, 1);
+    assert.equal(supabase.tables.pet_waitlist.length, 1);
+    assert.equal(supabase.tables.pet_waitlist[0].status, 'pending');
+    assert.equal(supabase.tables.pet_waitlist[0].sent_at, null);
+  } finally {
+    restore();
+  }
+});
+
+test('no photo reminders or invitations go out while listings are paused', async () => {
+  const supabase = makeFakeSupabase({
+    ...pausedSeed(),
+    pet_invites: [{ id: 'i1', tenant_id: TENANT, phone: INVITEES[0], status: 'pending', attempts: 0, error: null, created_at: '2026-10-08T10:00:00Z', sent_at: null }],
+  });
+  const waha = makeFakeWaha();
+  const restore = installFetch({ supabase, waha, tokens: TOKENS });
+
+  try {
+    assert.deepEqual(await sendPetInvites(inviteEnv()), { sent: 0, failed: 0, skipped: 1 });
+    assert.equal(waha.sent.length, 0);
+    assert.equal(supabase.tables.pet_invites[0].status, 'pending');
   } finally {
     restore();
   }

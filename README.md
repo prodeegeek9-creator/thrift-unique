@@ -349,6 +349,24 @@ store; a refusal by WhatsApp is retried up to three times; a row left
 `sending` by a crash is never sent again. Rows are added by the platform, e.g.
 `insert into pet_invites (tenant_id, phone) values ('<id>', '2348031234567');`
 
+**Listings can be paused.** With the `pet_listings_paused` flag on (migration
+0054), anybody who tries to list a pet, or is partway through, is told listing
+isn't available right now and that they will be messaged when it is back, with
+the pets-for-sale link for buyers. Their chat goes on `pet_waitlist`; an answer
+they had started is left as it was. They are told at most once every 30
+minutes, so a burst of photos gets one reply. Photo reminders and invitations
+wait too. Turning the flag off reopens listing, and the every-minute sweep
+(`routes/petWaitlist.js`) messages everybody waiting, ten a minute, once each,
+that listing is back and to reply *SELL*. No deploy is needed either way:
+
+```sql
+-- pause
+insert into tenant_features (tenant_id, flag, enabled) values ('<id>', 'pet_listings_paused', true)
+on conflict (tenant_id, flag) do update set enabled = true;
+-- reopen, and alert everybody waiting
+update tenant_features set enabled = false where tenant_id = '<id>' and flag = 'pet_listings_paused';
+```
+
 **The seller is told when it is live.** Each listing sent to the site is
 remembered in `pet_listings` (migration 0051) with the chat it came from. Once
 a minute (`routes/petListings.js`) the Worker asks the site

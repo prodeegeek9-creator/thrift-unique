@@ -48,6 +48,7 @@ import {
   wantsToSellPet,
   asksAboutApproval,
   petPendingMessage,
+  petPausedMessage,
   PET_STATES,
 } from '../lib/petIntake.js';
 import { checkPetDetails } from '../lib/petDetails.js';
@@ -790,6 +791,12 @@ async function storeSession(cfg, event) {
     }
   }
 
+  // A pet store that has paused listings: anybody listing, or partway through,
+  // is told it is not available and that they will hear when it is back.
+  if ((PET_STATES.includes(conversation?.state) || wantsToSellPet(body)) && (await petStore(cfg, tenant)) && (await petListingsPaused(cfg, tenant))) {
+    return petPaused(cfg, event, tenant, conversation);
+  }
+
   // A store that lists pets on its own site (lib/petIntake.js). Ahead of the
   // consignment flows: such a store takes pets, not items, and pays nobody.
   if (PET_STATES.includes(conversation?.state)) return petIntake(cfg, event, tenant, conversation);
@@ -1208,6 +1215,51 @@ export async function petListingsOn(cfg, tenant) {
 async function petStore(cfg, tenant) {
   const row = await db(cfg).one('tenant_features', `tenant_id=eq.${tenant.id}&flag=eq.pet_listings&select=enabled`);
   return Boolean(row?.enabled);
+}
+
+// Listings paused by the store (the pet_listings_paused flag, migration 0054).
+export async function petListingsPaused(cfg, tenant) {
+  const row = await db(cfg).one('tenant_features', `tenant_id=eq.${tenant.id}&flag=eq.pet_listings_paused&select=enabled`);
+  return Boolean(row?.enabled);
+}
+
+// How long a paused answer covers: photos sent together, or a second "hello?",
+// get no second copy of it.
+const PAUSED_QUIET_MS = 30 * 60_000;
+
+// Somebody listing a pet while the store has paused listings. Their chat goes
+// on pet_waitlist, to be told when listing is back (routes/petWaitlist.js),
+// and the conversation is left exactly as it was, so an answer they had
+// started is still there when they come back.
+async function petPaused(cfg, event, tenant, conversation) {
+  const logged = await db(cfg).insert(
+    'bot_messages',
+    { tenant_id: tenant.id, chat_id: event.from, external_id: inboundId(event), direction: 'in', body: event.body ?? null, has_media: Boolean(event.hasMedia) },
+    { onConflict: 'external_id' }
+  );
+  if (!logged) return json({ ok: true, replayed: true });
+
+  const own = `tenant_id=eq.${tenant.id}&chat_id=eq.${encodeURIComponent(event.from)}`;
+  const now = new Date();
+  const row = await db(cfg).one('pet_waitlist', `${own}&select=id,status,told_at`);
+  const quiet = row?.told_at && now - new Date(row.told_at) < PAUSED_QUIET_MS;
+  if (!row) {
+    const phone = await phoneFor(cfg, event.session, event.from).catch(() => null);
+    await db(cfg).insert('pet_waitlist', { tenant_id: tenant.id, chat_id: event.from, phone, told_at: now.toISOString() }, { onConflict: 'tenant_id,chat_id', returning: false });
+  } else {
+    // Told in an earlier pause: waiting again, to be told again when this one ends.
+    const again = row.status === 'sent' || row.status === 'failed';
+    const patch = {
+      ...(quiet ? {} : { told_at: now.toISOString() }),
+      ...(again ? { status: 'pending', attempts: 0, error: null, sent_at: null, created_at: now.toISOString() } : {}),
+    };
+    if (Object.keys(patch).length) await db(cfg).update('pet_waitlist', `id=eq.${row.id}`, patch, { returning: false });
+  }
+  if (quiet) return json({ ok: true, ignored: 'pet listings paused; already told' });
+
+  const kept = PET_STATES.includes(conversation?.state) && Boolean(conversation?.draft?.breed || conversation?.draft?.images?.length);
+  await say(cfg, tenant, event.from, petPausedMessage({ store: tenant.name, browseUrl: petBrowseUrl(cfg), kept }), { session: tenant.waha_session });
+  return json({ ok: true, answered: 'pet listings paused' });
 }
 
 // Where buyers browse the store's pets, for the bot to point people at.

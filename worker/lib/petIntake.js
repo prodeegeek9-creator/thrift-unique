@@ -812,6 +812,27 @@ export function petNoCallsMessage({ store, browseUrl }) {
   );
 }
 
+// While the store has paused listings (the pet_listings_paused flag). Said to
+// somebody who wants to list, or is partway through; an answer they had
+// started is kept, so the reminder of it is only for them.
+export function petPausedMessage({ store, browseUrl, kept = false }) {
+  return (
+    `🐾 Sorry, listing pets on ${store} isn't available right now. ` +
+    "I've saved your number and I'll message you here as soon as listing is back on." +
+    (kept ? "\n\nI've kept the answers you've already given, so you won't have to start again." : '') +
+    (browseUrl ? `\n\nLooking to buy instead? Browse the pets for sale:\n${browseUrl}` : '')
+  );
+}
+
+// To each person who asked while listings were paused, once the store reopens them.
+export function petBackMessage({ store }) {
+  return (
+    `🐾 Good news! Listing pets on ${store} is back on.\n\n` +
+    "I can list yours for you here, free, in about 5 minutes: a few questions and some clear photos, with the pet's face visible.\n\n" +
+    'Reply *SELL* to start 🐕'
+  );
+}
+
 // To somebody who messaged the store about selling a pet before the bot was
 // answering. They have to ask once more: whatever chat their reply arrives on,
 // "SELL" starts the conversation there.

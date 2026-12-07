@@ -9,6 +9,7 @@ import { sendPetInvites } from './routes/petInvites.js';
 import { sendPetResends } from './routes/petResends.js';
 import { notifyLivePets } from './routes/petListings.js';
 import { remindPetSellers } from './routes/petReminders.js';
+import { alertPetWaitlist } from './routes/petWaitlist.js';
 import { handlePetStoreSend } from './routes/petStore.js';
 import { ensurePetCallEvents } from './routes/petCalls.js';
 import { ConfigError } from './lib/env.js';
@@ -117,6 +118,12 @@ export default {
             .catch((err) => console.error('pet reminders:', err?.message ?? err))
         );
       }
+      // People who tried to list while listings were paused, told they are back (routes/petWaitlist.js).
+      ctx.waitUntil(
+        alertPetWaitlist(env)
+          .then((r) => r && console.log(`pet waitlist: ${JSON.stringify(r)}`))
+          .catch((err) => console.error('pet waitlist:', err?.message ?? err))
+      );
       // Sellers whose pet the store has just approved (routes/petListings.js).
       ctx.waitUntil(
         notifyLivePets(env)

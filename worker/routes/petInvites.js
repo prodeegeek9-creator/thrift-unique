@@ -11,7 +11,7 @@ import { require_ } from '../lib/env.js';
 import { db } from '../lib/supabase.js';
 import { chatId } from '../lib/waha.js';
 import { petInviteMessage } from '../lib/petIntake.js';
-import { say } from './waha.js';
+import { say, petListingsPaused } from './waha.js';
 
 const MAX_ATTEMPTS = 3;
 const TENANT_COLUMNS = 'id,slug,name,status,waha_session,waha_status,billing_status,whatsapp_number';
@@ -26,7 +26,15 @@ export async function sendPetInvites(env, { limit = 10 } = {}) {
   if (!pending.length) return null;
 
   const out = { sent: 0, failed: 0, skipped: 0 };
+  const paused = new Map();
   for (const invite of pending) {
+    // Not while the store has listings paused: the invitation waits until they reopen.
+    if (!paused.has(invite.tenant_id)) paused.set(invite.tenant_id, await petListingsPaused(cfg, { id: invite.tenant_id }));
+    if (paused.get(invite.tenant_id)) {
+      out.skipped += 1;
+      continue;
+    }
+
     // Claimed first: a second sweep starting while this one is slow finds nothing to take.
     const claimed = await db(cfg).update('pet_invites', `id=eq.${invite.id}&status=eq.pending`, { status: 'sending' });
     if (!claimed?.length) {
