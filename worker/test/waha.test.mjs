@@ -1091,6 +1091,23 @@ test('linking again recovers a link that stopped halfway', async () => {
   }
 });
 
+test('linking again rebuilds a session stuck in STARTING, which starting again never clears', async () => {
+  const supabase = makeFakeSupabase(seed({ tenant: { waha_session: 'ut-store', waha_status: 'STARTING' }, secret: 'kept-secret' }));
+  const waha = makeFakeWaha({ sessions: { 'ut-store': { name: 'ut-store', status: 'STARTING' } } });
+  const restore = installFetch({ supabase, waha, tokens: TOKENS });
+
+  try {
+    const res = await worker.fetch(sessionCall('POST', { token: 'tok-owner', body: { tenant: TENANT } }), wahaEnv(), {});
+    assert.equal(res.status, 200);
+    assert.deepEqual(waha.deleted, ['ut-store']);
+    assert.equal(waha.created.length, 1);
+    assert.equal(waha.created[0].config.webhooks[0].customHeaders[0].value, 'kept-secret');
+    assert.deepEqual(waha.started, ['ut-store']);
+  } finally {
+    restore();
+  }
+});
+
 test('if a dead session cannot be made again, linking falls back to stopping and starting it', async () => {
   const supabase = makeFakeSupabase(seed({ secret: 'kept-secret' }));
   const waha = makeFakeWaha({ sessions: { 'ut-store': { name: 'ut-store', status: 'FAILED' } }, createStatus: 500 });

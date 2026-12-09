@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Icon from './ui/Icon.jsx';
 import { useTenant } from '../lib/TenantContext.jsx';
@@ -20,6 +20,21 @@ import {
 // session down silently, and the first symptom is listings quietly not
 // reaching anybody's Status. So this panel shows live state rather than a
 // stored boolean.
+
+// How long STARTING may last without a QR before the panel calls it stuck.
+const STALL_MS = 60_000;
+
+const UNREACHABLE_COPY = {
+  label: 'Server not answering',
+  tone: 'bad',
+  body: 'We cannot reach our WhatsApp server just now.',
+};
+
+const STALLED_COPY = {
+  label: 'Stuck',
+  tone: 'bad',
+  body: 'Your session did not finish starting.',
+};
 
 const TONE = {
   good: 'bg-green-lt text-green',
@@ -86,10 +101,30 @@ export default function WhatsappLink() {
   });
 
   const status = data?.status ?? null;
-  const pairing = status === 'SCAN_QR_CODE' || status === 'STARTING';
+  // WAHA did not answer: the status shown is only the last one we saved, so
+  // it must not pin the panel on "Starting…" with no way forward.
+  const unreachable = Boolean(data?.unreachable);
+
+  // A session that sits in STARTING without ever producing a QR is stuck, not
+  // slow: WAHA normally has a code within seconds. Once it has been a minute,
+  // say so and offer Link again (which rebuilds the session server-side).
+  const [startingSince, setStartingSince] = useState(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (status === 'STARTING' && !data?.qr) setStartingSince((t) => t ?? Date.now());
+    else setStartingSince(null);
+  }, [status, data?.qr]);
+  useEffect(() => {
+    if (!startingSince) return undefined;
+    const id = setInterval(() => setNow(Date.now()), 5_000);
+    return () => clearInterval(id);
+  }, [startingSince]);
+  const stalled = !unreachable && Boolean(startingSince) && now - startingSince > STALL_MS && Date.now() > waitUntil;
+
+  const pairing = !unreachable && !stalled && (status === 'SCAN_QR_CODE' || status === 'STARTING');
   // Tapped Link, and no code to show yet.
-  const gettingCode = Date.now() < waitUntil && !data?.qr && status !== 'WORKING';
-  const copy = SESSION_COPY[status] ?? {
+  const gettingCode = !unreachable && Date.now() < waitUntil && !data?.qr && status !== 'WORKING';
+  const copy = (unreachable && UNREACHABLE_COPY) || (stalled && STALLED_COPY) || SESSION_COPY[status] || {
     label: 'Not linked',
     tone: 'idle',
     body: 'Link your WhatsApp and every item you list goes straight to your Status.',
@@ -124,11 +159,20 @@ export default function WhatsappLink() {
           between "your WhatsApp is disconnected" and "we cannot see your
           WhatsApp right now" is the difference between the seller acting and
           the seller waiting. */}
-      {data?.unreachable ? (
+      {unreachable ? (
         <p className="mt-3 flex gap-2 rounded-lg bg-amber-lt p-3 text-[11px] leading-relaxed text-amber">
           <Icon name="disputes" className="mt-px h-3.5 w-3.5 shrink-0" />
-          We could not reach WhatsApp just now, so this may be out of date. Nothing
-          on your side needs fixing yet.
+          Our WhatsApp server is not answering right now, so no QR code can be made. Your phone is
+          not the problem. Try Link again in a few minutes; if it keeps happening, the server needs
+          restarting.
+        </p>
+      ) : null}
+
+      {stalled ? (
+        <p className="mt-3 flex gap-2 rounded-lg bg-amber-lt p-3 text-[11px] leading-relaxed text-amber">
+          <Icon name="disputes" className="mt-px h-3.5 w-3.5 shrink-0" />
+          WhatsApp has been starting for over a minute without giving a QR code, so it is stuck.
+          Tap Link again to start it fresh.
         </p>
       ) : null}
 

@@ -2460,7 +2460,12 @@ async function linkSession(request, env) {
         webhookUrl: `${cfg.publicOrigin}/api/waha/webhook`,
         secret,
       });
-    } else if (['FAILED', 'STOPPED'].includes(existing.status)) {
+    } else if (['FAILED', 'STOPPED', 'STARTING'].includes(existing.status)) {
+      // STARTING counts as dead here: the dashboard only offers Link again
+      // once a session has sat in STARTING for a minute without a QR, and
+      // starting a session that is already starting does nothing, so without
+      // this the seller could never get past it.
+      //
       // A dead session is made again from nothing, the way the first link was:
       // one that WhatsApp logged out keeps its old login, and stopping and
       // starting it just fails again without ever showing a QR. If it cannot
