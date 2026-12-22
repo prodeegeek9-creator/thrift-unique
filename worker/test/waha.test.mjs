@@ -2264,6 +2264,9 @@ test('a failure on the site side keeps the seller answers, tells the owner why, 
     assert.equal(waha.mediaFetches.length, 1);
     assert.equal(supabase.uploads.length, 1);
     assert.deepEqual(petSite.received[1].body.photos, petSite.received[0].body.photos);
+    // With the fingerprints it already had, so the site need not make them again.
+    assert.equal(Object.keys(petSite.received[0].body.photo_hashes).length, 1);
+    assert.deepEqual(petSite.received[1].body.photo_hashes, petSite.received[0].body.photo_hashes);
     assert.equal(petSite.received[1].body.breed, 'Boerboel');
     assert.match(waha.sent.filter((m) => m.chatId === CONSIGNOR_CHAT).at(-1).text, /Sent! PuppyPlace will check/);
     assert.equal(supabase.tables.bot_conversations.find((c) => c.chat_id === CONSIGNOR_CHAT).state, 'idle');

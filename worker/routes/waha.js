@@ -1717,7 +1717,9 @@ export async function forwardPetListing(cfg, tenant, event, action) {
       .join(': ') || null;
     console.error('pet listing refused:', res?.status ?? 'no answer', reason ?? '');
     if (action.draft) {
-      const draft = { ...action.draft, images: paths.map((stored) => ({ stored })), parentImages: (action.parentImages ?? []).filter((i) => i.stored) };
+      // With their fingerprints, so a retry does not make the site work them all out again.
+      const hashOf = new Map(action.images.filter((i) => i.stored).map((i) => [i.stored, i.hash]));
+      const draft = { ...action.draft, images: paths.map((stored) => ({ stored, ...(hashOf.get(stored) ? { hash: hashOf.get(stored) } : {}) })), parentImages: (action.parentImages ?? []).filter((i) => i.stored) };
       await setConversation(cfg, tenant, event.from, { state: 'pet_review', draft }).catch(() => {});
     }
     await say(cfg, tenant, event.from, action.draft ? PET_RETRY_MESSAGE : 'Something went wrong sending that. Send *SELL* to try again in a moment.', own);

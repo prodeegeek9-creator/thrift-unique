@@ -1014,8 +1014,9 @@ function petIntakeTurn(conversation, message, ctx, store) {
     }
 
     case 'pet_price': {
-      // "Did you mean ₦70,000?" answered yes.
-      if (draft.priceGuess && YES.test(text)) {
+      // "Did you mean ₦70,000?" answered yes. "Okay 85k" is a new price, not a yes to the guess.
+      const another = pricesIn(text).some((p) => p >= LOW_PRICE && p !== draft.priceGuess);
+      if (draft.priceGuess && YES.test(text) && !another) {
         return reply('pet_location', { ...draft, price: draft.priceGuess, priceGuess: undefined }, SAY.askLocation);
       }
       const d = NEGOTIABLE_IN.test(text) ? { ...draft, negotiable: true } : draft;
@@ -1138,6 +1139,11 @@ function petIntakeTurn(conversation, message, ctx, store) {
         const fixed = applyFix(field, edit[2], draft);
         if (fixed.ask) return reply('pet_review', draft, fixed.ask, SAY.reviewAgain);
         return reply('pet_review', fixed.draft, youngNow(draft, fixed.draft), SAY.review(fixed.draft, store));
+      }
+      // "They are 6 weeks only": an age on its own is the age put right.
+      if (bareAge(text)) {
+        const { draft: d } = applyFix('age', text, draft);
+        return reply('pet_review', d, youngNow(draft, d), SAY.review(d, store));
       }
       if (NO.test(text)) return { state: 'idle', draft: {}, replies: [SAY.cancelled], action: null };
       return reply('pet_review', draft, SAY.reviewAgain);
@@ -1409,7 +1415,17 @@ const EDIT = /^\s*(?:please\s+)?(?:change|set|make|update|correct|put|edit)?\s*(
 const EDIT_FIELD = { price: 'price', amount: 'price', age: 'age', area: 'location', location: 'location', place: 'location', city: 'location', breed: 'breed', note: 'notes', notes: 'notes', description: 'notes' };
 
 // "Change the seller name Kenny", "add my name Remina", "my name is Remina".
-const RENAME = /^\s*(?:(?:please\s+)?(?:change|edit|update|correct|add|use|put)\s+(?:the\s+|my\s+)?(?:seller'?s?\s+)?name\s*(?:to|as|:|-)?\s+|my\s+name\s+is\s+)(.+)$/i;
+const RENAME = /^\s*(?:(?:please\s+)?(?:change|edit|update|correct|add|use|put)\s+(?:the\s+|my\s+)?(?:seller'?s?\s+)?name\s*(?:to|as|:|-)?\s+|(?:the\s+)?seller'?s?\s+name\s*(?:is\b|to\b|as\b|:|-|=)?\s*|my\s+name\s+is\s+)(.+)$/i;
+
+// A few words with one age and no other number, and not about something else
+// ("vaccinated 2 weeks ago", "ready in 3 weeks").
+const NOT_THE_AGE = /\b(ago|in|for|since|after|before|until|till|next|last|every|ready|left|vaccin\w*|deworm\w*|parents?|mother|father|mum|dad)\b/i;
+function bareAge(text) {
+  return (
+    AGE_IN.test(text) && ageOk(text) && text.split(/\s+/).length <= 7 &&
+    !/\d/.test(text.replace(AGE_IN, '')) && !QUESTION.test(text) && !NOT_THE_AGE.test(text)
+  );
+}
 
 // What a seller asked partway through, answered, then the question they were on
 // asked again; null when the message is not one of these questions.
