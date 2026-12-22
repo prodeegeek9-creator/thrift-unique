@@ -2264,6 +2264,9 @@ test('a failure on the site side keeps the seller answers, tells the owner why, 
     assert.equal(waha.mediaFetches.length, 1);
     assert.equal(supabase.uploads.length, 1);
     assert.deepEqual(petSite.received[1].body.photos, petSite.received[0].body.photos);
+    // With the fingerprints it already had, so the site need not make them again.
+    assert.equal(Object.keys(petSite.received[0].body.photo_hashes).length, 1);
+    assert.deepEqual(petSite.received[1].body.photo_hashes, petSite.received[0].body.photo_hashes);
     assert.equal(petSite.received[1].body.breed, 'Boerboel');
     assert.match(waha.sent.filter((m) => m.chatId === CONSIGNOR_CHAT).at(-1).text, /Sent! PuppyPlace will check/);
     assert.equal(supabase.tables.bot_conversations.find((c) => c.chat_id === CONSIGNOR_CHAT).state, 'idle');
@@ -2988,6 +2991,23 @@ function listingsSeed(rows) {
     })),
   };
 }
+
+test('several listings approved at once are told a few a run, and none is lost', async () => {
+  const slugs = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+  const supabase = makeFakeSupabase(listingsSeed(slugs.map((s) => [s, SELLER_A])));
+  const waha = makeFakeWaha();
+  const petSite = makeFakePetSite({ states: Object.fromEntries(slugs.map((s) => [s, 'live'])) });
+  const restore = installFetch({ supabase, waha, tokens: TOKENS, petSite });
+  try {
+    const told = [];
+    for (let i = 0; i < 3; i++) told.push((await notifyLivePets(inviteEnv())).notified);
+    assert.deepEqual(told, [3, 3, 1]);
+    assert.ok(supabase.tables.pet_listings.every((r) => r.status === 'notified'));
+    assert.equal(waha.sent.length, slugs.length * 2);
+  } finally {
+    restore();
+  }
+});
 
 test('a seller is told when the store approves their listing, however it was approved', async () => {
   const supabase = makeFakeSupabase(listingsSeed([['caucasian-1', SELLER_A], ['lhasa-1', SELLER_B], ['gone-1', SELLER_B]]));

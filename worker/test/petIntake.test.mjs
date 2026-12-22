@@ -852,6 +852,10 @@ test('a price under ₦1,000 is checked: "70" is far more often ₦70,000', () =
   assert.equal(petIntakeStep(asked, say('75k'), ctx).draft.price, 75000);
   // The same small amount again is taken as meant.
   assert.equal(petIntakeStep(asked, say('70'), ctx).draft.price, 70);
+  // "Okay" with a different price is that price, not a yes to the guess.
+  assert.equal(petIntakeStep(asked, say("Okay 85k I'll go for that"), ctx).draft.price, 85000);
+  assert.equal(petIntakeStep(asked, say('yes 70k'), ctx).draft.price, 70000);
+  assert.equal(petIntakeStep(asked, say('yes 70'), ctx).draft.price, 70000);
 });
 
 test('"Am selling" and "for adoption" are understood without the number', () => {
@@ -905,6 +909,28 @@ test('the seller name can be changed at the summary in one message', () => {
   assert.equal(both.draft.name, 'Remina');
   assert.equal(both.draft.petName, 'Raya');
   assert.equal(petIntakeStep(summary, say('TQ'), ctx).draft.name, 'Zoe is her name');
+});
+
+test('"Seller name X" at the summary changes the name', () => {
+  const summary = at('pet_review', { breed: 'Lhasa', age: '1yr', listing_type: 'sale', price: 70000, location: 'Mowe', name: 'Zoe', whatsapp: '2348031234567', images: [{ url: 'u' }] });
+  for (const body of ['Seller name Ibrahim', 'seller name: Ibrahim', "The seller's name is Ibrahim"]) {
+    const r = petIntakeStep(summary, say(body), ctx);
+    assert.equal(r.state, 'pet_review', body);
+    assert.equal(r.draft.name, 'Ibrahim', body);
+  }
+});
+
+test('an age on its own at the summary puts the age right', () => {
+  const summary = at('pet_review', { breed: 'German Shepherd', age: '8 weeks', listing_type: 'sale', price: 120000, location: 'Kano', name: 'Zoe', whatsapp: '2348031234567', images: [{ url: 'u' }] });
+  for (const [body, age] of [['THEY SRE 6 weeks only', '6 weeks'], ['3 months', '3 months'], ['No they are 6 weeks', '6 weeks']]) {
+    const r = petIntakeStep(summary, say(body), ctx);
+    assert.equal(r.state, 'pet_review', body);
+    assert.equal(r.draft.age, age, body);
+    assert.match(r.replies.at(-1), new RegExp(`\\), ${age}\\n`), body);
+  }
+  for (const body of ['vaccinated 2 weeks ago', 'ready in 3 weeks', 'is 6 weeks ok?']) {
+    assert.equal(petIntakeStep(summary, say(body), ctx).draft.age, '8 weeks', body);
+  }
 });
 
 test('"No, <breed>" to a breed the photos suggested keeps the breed without the no', () => {

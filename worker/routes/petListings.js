@@ -22,6 +22,10 @@ import { say } from './waha.js';
 const MAX_ATTEMPTS = 5;
 // A listing nobody approved or deleted in this long is no longer waited on.
 const STALE_DAYS = 60;
+// Sellers told in one run, the rest a minute later. Each takes about eight calls,
+// and Cloudflare caps the calls one run may make: with nine approved at once, the
+// fifth was claimed, ran out of calls and was never told.
+const MAX_NOTICES = 3;
 const TENANT_COLUMNS = 'id,slug,name,status,waha_session,waha_status,billing_status,whatsapp_number';
 // Posting to Facebook and Instagram takes n8n a few seconds, Instagram longer.
 const SOCIAL_TIMEOUT_MS = 60_000;
@@ -109,6 +113,7 @@ export async function notifyLivePets(env, { limit = 25 } = {}) {
   const tenants = new Map();
   const out = { notified: 0, expired: 0, failed: 0 };
 
+  let notices = 0;
   for (const row of rows) {
     // Deleted on the site: nothing to tell anybody.
     if (missing.has(row.slug)) {
@@ -117,6 +122,8 @@ export async function notifyLivePets(env, { limit = 25 } = {}) {
       continue;
     }
     if (!live.has(row.slug)) continue;
+    if (notices >= MAX_NOTICES) continue;
+    notices += 1;
 
     // Claimed first, so a second sweep starting while this one is slow finds nothing to take.
     const claimed = await db(cfg).update('pet_listings', `id=eq.${row.id}&status=eq.pending`, { status: 'notifying' });
