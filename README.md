@@ -501,9 +501,10 @@ the Worker from the same bundle:
 - **`/`**: the platform's own homepage: what it does, the plans, and "Open
   your store on WhatsApp" to the platform number. Indexable, with a link
   preview (`run_worker_first` in `wrangler.jsonc` routes it through the Worker).
-- **`/s/:slug`**: each store's own page: its listings only, its colour, its
-  WhatsApp, and "Sell with us" for thrift stores whose number is linked. Read
-  through `public_store()`, one live store at a time.
+- **`/s/:slug`**: each store's own page: its listings only, with search,
+  categories and filters, its colour, logo and cover, where it is and where it
+  delivers, its WhatsApp, and "Sell with us" for thrift stores whose number is
+  linked. See "Store pages" below.
 - **`/p/:code`**: one item, reached by a link somebody was sent. Instagram will
   not make a caption clickable; a forwarded link has to render as a photo and a
   price rather than bare text. "Buy now" opens checkout; "More from this store"
@@ -672,6 +673,58 @@ unlocks. Hiding locked items would remove the only place most Starter sellers
 will ever learn the higher tiers exist. The copy in `FeatureUpsell.jsx` is
 worth arguing about — it is the entire pitch, and "Upgrade to unlock" is not a
 pitch.
+
+### Store pages
+
+Migration `0065`. `public_storefront()` gives the page's words and delivery
+areas, `public_catalogue()` a page of items for a search. Both answer for one
+live store, and only the Worker may call them (`worker/routes/storefront.js`).
+
+- **Speed.** The first 24 items are written into the page by the Worker, so a
+  phone draws them without a second trip. The dashboard is a separate download
+  (`src/pages/seller/index.js`) that a buyer never makes.
+- **Filters live in the address** (`shared/catalogue.js`), so a filtered page
+  can be shared. They come from the store's own items: conditions, prices, and
+  the choices in its listing templates. A field hidden from buyers is neither
+  searched nor filtered on.
+- **Categories** are free text on the listing. The WhatsApp assistant fills
+  them in, and prefers ones the store already uses. An item with none falls
+  under its template's name when the template has fields (Cars, Pets).
+- **Delivery fees are information.** Checkout still charges for the item only.
+- The dashboard's **Store page** screen edits all of it
+  (`worker/routes/storeSettings.js`), and the setup list on the overview points
+  to what is missing.
+
+**Visits** are counted in `store_views` (migration `0067`), one row per visitor,
+page and day. The visitor is a keyed hash that changes daily; no address or
+device is kept. Robots and the store's own team are left out. WhatsApp taps are
+counted the same way.
+
+### A store's own domain
+
+Migration `0066`: `www.adasthrift.com` instead of `/s/adas-thrift`, through
+Cloudflare for SaaS (`worker/lib/domains.js`). It is the add-on "Custom Domain",
+on no plan and with no price, switched on per store in the console. The store
+adds one record, a CNAME from its address to `<slug>.stores.vendwyze.com`. That
+name is different for every store, so the record also proves who owns it. Nothing
+is asked of Cloudflare until it is there. The hourly cron keeps checking.
+
+Off until this is done once:
+
+1. Put `vendwyze.com` on Cloudflare, in the account the Worker is in.
+2. In that zone, SSL/TLS → Custom Hostnames: enable Cloudflare for SaaS, and
+   set the fallback origin to `fallback.vendwyze.com`, a proxied `AAAA` record to
+   `100::`.
+3. Add a proxied `CNAME` record `*.stores` → `fallback.vendwyze.com`.
+4. Add a Workers route `*/*` to `thrift-unique`. Any other name on the zone that
+   isn't the Worker's (a mail or n8n server behind the orange cloud) needs a
+   route of its own set to "None", or it would be answered by the Worker.
+5. Set `CLOUDFLARE_ZONE_ID` and `CUSTOM_DOMAIN_TARGET` in `wrangler.jsonc`, and
+   `wrangler secret put CLOUDFLARE_API_TOKEN` with a token that has only "SSL
+   and Certificates: Edit" on that zone.
+
+A bare domain (`adasthrift.com`) can't carry a CNAME everywhere, so `www.` is
+put in front of one. The store can forward the bare name where it bought it.
 
 ## Plans, limits, templates and jobs
 
@@ -1053,12 +1106,16 @@ their own details in Settings, under "Your details".
 1. Signed in with no store, they land on `/onboarding`. Anybody without a
    name, phone and address on file is asked for them first, "A little about
    you": that's everybody who came in with Google, which brings only a name
-   (it starts the form). Then "Set up your store on
-   WhatsApp". Its button opens WhatsApp with a message already typed that
+   (it starts the form). Then the store itself: its name, type, what it sells,
+   the plan, and that plan's terms (`POST /api/signup/details`, kept on the
+   code, migration 0067). Somebody can skip that and be asked on WhatsApp
+   instead. The last step's button opens WhatsApp with a message already typed that
    carries the account's code, `VW-` and six characters (`GET /api/signup/me`,
    `worker/routes/signup.js`, migration 0036).
 2. The bot reads the code, stores the account's email on the sign-up, and
-   skips the email question (`signupStep` in `worker/lib/bot.js`). A code
+   skips the email question (`signupStep` in `worker/lib/bot.js`). With the
+   store filled in, there is nothing left to ask and the message opens it. If
+   the terms or the plans changed since, or 30 days went by, it asks. A code
    sent part way through a sign-up links it and asks the same question again.
    A code is used by the first number that sends it, and ignored from any
    other, so a forwarded code can't add a store to somebody's account.
@@ -1476,8 +1533,9 @@ From the spec, this README's earlier notes, and decisions made while building:
    then, sellers post by hand using the share kit above.
 2. **Business extras**: WooCommerce catalogue sync, AI image match ("is this in
    stock?"), a dedicated support bot, a structured dispute workflow.
-3. **Custom domain and subdomains**: point a domain at the Worker, then offer
-   `store.domain` to higher plans.
+3. **Smaller photos for store pages**: every size shows the one upload, up to
+   1600 pixels wide. Once `vendwyze.com` is on Cloudflare, its image resizing can
+   send a phone a small one.
 4. **Live payments**: switch Paystack from test to live once the business
    account is verified (Transfers enabled, OTP off for API transfers), and
    once the list under "Before live money" is done.

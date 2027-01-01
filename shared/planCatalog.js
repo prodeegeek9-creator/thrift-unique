@@ -1,4 +1,4 @@
-// The plan catalogue as migrations 0056 and 0058 seed it.
+// The plan catalogue as migrations 0056, 0058 and 0066 seed it.
 //
 // The live one is in the database and edited in the admin console (Plans).
 // This copy is only what the Worker and the dashboard use until they have
@@ -21,6 +21,7 @@ export const DEFAULT_CATALOG = {
     {"key": "photo_review", "name": "AI photo checks", "status": "live", "sort_order": 50},
     {"key": "analytics", "name": "Sales analytics", "status": "live", "sort_order": 60},
     {"key": "team", "name": "Staff accounts", "status": "live", "sort_order": 70},
+    {"key": "custom_domain", "name": "Your own domain", "status": "live", "sort_order": 75},
     {"key": "priority_support", "name": "Priority support", "status": "live", "sort_order": 80},
     {"key": "publish_instagram", "name": "Instagram posting", "status": "soon", "sort_order": 90},
     {"key": "publish_facebook", "name": "Facebook posting", "status": "soon", "sort_order": 100},
@@ -40,6 +41,7 @@ export const DEFAULT_CATALOG = {
   addons: [
     {"id": "analytics", "name": "Advanced Analytics", "price": null, "active": true, "limits": {}, "features": ["analytics"], "sort_order": 10, "description": "Sales over time and which channel they came from."},
     {"id": "team", "name": "Additional Team Members", "price": null, "active": true, "limits": {"team_members": 1}, "features": ["team"], "sort_order": 20, "description": "Staff logins. Each unit adds one person to the plan's allowance."},
+    {"id": "custom-domain", "name": "Custom Domain", "price": null, "active": true, "limits": {}, "features": ["custom_domain"], "sort_order": 30, "description": "The store page on the store's own web address."},
   ],
 };
 

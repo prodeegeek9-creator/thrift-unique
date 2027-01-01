@@ -64,6 +64,9 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     service_health: [],
     import_batches: [],
     import_rows: [],
+    storefronts: [],
+    delivery_options: [],
+    storefront_domains: [],
     ...structuredClone(seed),
   };
 
@@ -103,10 +106,13 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     submissions: 'draft_id',
     bot_inbox: 'external_id',
     service_health: 'key',
+    storefronts: 'tenant_id',
+    storefront_domains: 'tenant_id',
   };
 
   // Column defaults the real tables have, which the code reads back.
   const defaults = {
+    storefront_domains: () => ({ status: 'pending', cloudflare_id: null, problem: null, checked_at: null }),
     pet_waitlist: () => ({ status: 'pending', attempts: 0, error: null, sent_at: null }),
     consignor_account_changes: () => ({ id: crypto.randomUUID(), requested_at: new Date().toISOString(), status: 'pending', store_decision: 'pending' }),
     listing_drafts: () => ({ id: crypto.randomUUID(), status: 'awaiting_photos', flags: [], missing_shots: [], extracted: {}, updated_at: new Date().toISOString() }),
@@ -402,6 +408,8 @@ export function installFetch({
   vision = null,
   // Automate Naija's Supabase (AUTOMATE_NAIJA_SUPABASE_URL): { url, handler(url, init) }.
   automateNaija = null,
+  // Anything else, e.g. Cloudflare's API: (url, init) => Response, or null to pass.
+  other = null,
 }) {
   const real = globalThis.fetch;
 
@@ -467,6 +475,9 @@ export function installFetch({
     }
 
     if (paystack && url.startsWith('https://api.paystack.co/')) return paystack(url, init);
+
+    const answer = other ? await other(url, init) : null;
+    if (answer) return answer;
 
     throw new Error(`test tried to reach the network: ${url}`);
   };

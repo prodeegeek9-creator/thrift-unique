@@ -150,6 +150,20 @@ test('a car is saved with its details, no condition, and as the person who saved
   } finally { restore(); }
 });
 
+test('a category is tidied, kept by a page that never sends one, and cleared when emptied', async () => {
+  const { sb, restore } = setup();
+  try {
+    await call('/api/listings/save', { body: car({ category: '  Family   cars ' }) });
+    const row = sb.tables.products.at(-1);
+    assert.equal(row.category, 'Family cars');
+    await call('/api/listings/save', { body: car({ id: row.id }) });
+    assert.equal(row.category, 'Family cars');
+    await call('/api/listings/save', { body: car({ id: row.id, category: '' }) });
+    assert.equal(row.category, null);
+    assert.equal((await call('/api/listings/save', { body: car({ category: 'x'.repeat(41) }) })).status, 400);
+  } finally { restore(); }
+});
+
 test('a listing with a missing or foreign answer is refused', async () => {
   const { sb, restore } = setup();
   try {

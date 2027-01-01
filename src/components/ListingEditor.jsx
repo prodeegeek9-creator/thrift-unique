@@ -4,6 +4,7 @@ import Icon from './ui/Icon.jsx';
 import { useToast } from '../lib/ToastContext.jsx';
 import {
   archiveListing,
+  fetchCategories,
   fetchLastTemplate,
   fetchListing,
   fetchTemplates,
@@ -41,6 +42,7 @@ const CONDITIONS = [
 
 const EMPTY = {
   title: '',
+  category: '',
   price: '',
   quantity: '1',
   condition: 'good',
@@ -77,6 +79,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
     if (!existing) return;
     setForm({
       title: existing.title ?? '',
+      category: existing.category ?? '',
       // A draft may have neither yet: 0 is how the table says so.
       price: Number(existing.price) ? String(Number(existing.price)) : '',
       quantity: String(existing.quantity_available ?? 1),
@@ -99,6 +102,11 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
     queryKey: [...keys.templates(tenantId), 'last'],
     queryFn: () => fetchLastTemplate(tenantId),
     enabled: Boolean(tenantId && !listingId),
+  });
+  const { data: categories } = useQuery({
+    queryKey: keys.categories(tenantId),
+    queryFn: () => fetchCategories(tenantId),
+    enabled: Boolean(tenantId),
   });
   // One switched off since is still offered on a listing that has it.
   const choices = (templates ?? []).filter((t) => t.active || t.id === existing?.template_id);
@@ -129,6 +137,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
     mutationFn: async () => {
       const fields = {
         title: form.title,
+        category: form.category,
         price: parseNaira(form.price, MAX_PRICE),
         condition: form.condition || null,
         description: form.description,
@@ -348,6 +357,23 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
                 placeholder={template?.title_example ?? 'Brown leather jacket'}
                 className={INPUT}
               />
+            </Field>
+
+            <Field label="Category (optional)" hint="Buyers use these to look through your store page.">
+              <input
+                type="text"
+                list="store-categories"
+                value={form.category}
+                maxLength={40}
+                onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
+                placeholder="e.g. Jackets"
+                className={INPUT}
+              />
+              <datalist id="store-categories">
+                {(categories ?? []).map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
             </Field>
 
             <div className={usesCondition ? 'grid grid-cols-2 gap-3' : ''}>

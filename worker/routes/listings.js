@@ -85,6 +85,10 @@ async function save(request, env, ctx) {
   if (title.length > 120) return bad('The name is too long: 120 letters at most.');
   const description = String(body.description ?? '').trim();
   if (description.length > 2000) return bad('The description is too long.');
+  // The section of the store's page it goes in. Left out by a page that was
+  // open since before there were any: kept as it is.
+  const category = body.category === undefined ? undefined : String(body.category ?? '').trim().replace(/\s+/g, ' ');
+  if (category?.length > 40) return bad('The category is too long: 40 letters at most.');
   // Higher than the bot's limit: a house is a listing too.
   const price = Math.round(Number(body.price) * 100) / 100;
   if (!(price > 0) || price > MAX_PRICE) return bad('Enter a price, e.g. 35000 or 35k.');
@@ -147,6 +151,7 @@ async function save(request, env, ctx) {
   const fields = {
     title,
     description: description || null,
+    ...(category === undefined ? {} : { category: category || null }),
     price,
     condition,
     images,

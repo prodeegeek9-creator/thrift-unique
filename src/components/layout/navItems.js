@@ -21,6 +21,7 @@ export const MAIN_NAV = [
   { to: '/dashboard/submissions', icon: 'inbox', label: 'Items to review', consignment: true },
   { to: '/dashboard/orders', icon: 'orders', label: 'Orders' },
   { to: '/dashboard/payouts', icon: 'payouts', label: 'Payouts' },
+  { to: '/dashboard/storefront', icon: 'store', label: 'Store page' },
   { to: '/dashboard/contacts', icon: 'contacts', label: 'Contacts', flag: 'contacts' },
   { to: '/dashboard/disputes', icon: 'disputes', label: 'Disputes', flag: 'disputes' },
   { to: '/dashboard/analytics', icon: 'analytics', label: 'Analytics', flag: 'analytics' },

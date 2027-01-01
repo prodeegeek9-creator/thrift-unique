@@ -100,7 +100,7 @@ run(
   'one voice note and three photos become one draft for approval, and YES posts it',
   {
     spoken: ['This is a brown leather bag, excellent condition, thirty five thousand naira'],
-    answers: [answer({ listings: [entry({ title: 'Brown leather bag', description: 'A brown leather bag.', price: 35000, condition: 'excellent', photos: [1, 2, 3] })] })],
+    answers: [answer({ listings: [entry({ title: 'Brown leather bag', category: ' Hand  bags', description: 'A brown leather bag.', price: 35000, condition: 'excellent', photos: [1, 2, 3] })] })],
     // All four at once, as they are when the chat has been quiet.
     rpcs: { claim_bot_turn: (a, tables) => {
       const open = tables.bot_inbox.filter((r) => !r.done_at);
@@ -126,6 +126,7 @@ run(
     assert.equal(t.asked.length, 1, 'YES needs no AI');
     const [p] = t.supabase.tables.products;
     assert.deepEqual([p.title, p.price, p.condition, p.status, p.images.length, p.template_id], ['Brown leather bag', 35000, 'excellent', 'active', 3, GENERAL]);
+    assert.equal(p.category, 'Hand bags');
     assert.ok(p.images.every((i) => i.startsWith(`${TENANT}/`)));
     assert.equal(t.state().state, 'idle');
     assert.match(t.sent.find((m) => /is live/.test(m.text)).text, /vendwyze\.test\/p\//);
@@ -320,6 +321,19 @@ test('answers the template would refuse are left out and asked for', () => {
   assert.deepEqual(missing.map((m) => [m.key, m.chat]), [['field:fuel', true], ['field:papers', false]]);
   assert.equal(itemFrom(entry({ template: 2, fields: [{ key: 'fuel', values: ['petrol'] }] }), TEMPLATES, item).attributes.fuel, 'Petrol');
 });
+
+run(
+  "the assistant is told the shop's own categories, so a new item joins one",
+  {
+    products: [{ id: 'p1', tenant_id: TENANT, title: 'Old bag', status: 'sold', category: 'Bags' }, { id: 'p2', tenant_id: 'someone-else', title: 'X', status: 'active', category: 'Theirs' }],
+    answers: [answer({ listings: [entry({ title: 'Bag' })] })],
+  },
+  async (t) => {
+    await t.post('selling a bag');
+    const said = t.asked[0].messages[1].content[0].text;
+    assert.match(said, /The shop's sections: Bags$/m);
+  }
+);
 
 test('a change to the listing in progress leaves the rest of it alone', () => {
   const before = itemFrom(entry({ title: 'Bag', description: 'Nice.', price: 5000, condition: 'good', quantity: 2 }), TEMPLATES);

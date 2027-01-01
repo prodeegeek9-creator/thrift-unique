@@ -64,6 +64,12 @@
     "OPENAI_PRICE_OUTPUT_PER_M": "0.50",
     "OPENAI_PRICE_TRANSCRIBE_PER_MINUTE": "0.0045",
 
+    // Stores' own web addresses (README, "A store's own domain"). Off until
+    // both of these and the CLOUDFLARE_API_TOKEN secret are set, which needs
+    // vendwyze.com on Cloudflare first.
+    // "CLOUDFLARE_ZONE_ID": "",
+    // "CUSTOM_DOMAIN_TARGET": "stores.vendwyze.com",
+
     // Automate Naija, which sends its student alerts from the platform number
     // and decides what a student's AN- opt-in code means (worker/lib/
     // automateNaija.js). Its Supabase URL and public anon key: the same key

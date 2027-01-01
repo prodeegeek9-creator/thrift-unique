@@ -35,6 +35,15 @@ export function config(env) {
     // real domain), so that links always name the one people should see.
     publicOrigin: env.PUBLIC_ORIGIN ? env.PUBLIC_ORIGIN.replace(/\/+$/, '') : null,
 
+    // Stores' own web addresses, through Cloudflare for SaaS (lib/domains.js):
+    // the zone they are added to, the name each store's record points under
+    // (stores.vendwyze.com), and a token that may edit that zone's SSL and
+    // Certificates. The token is a Worker secret; the other two are `vars`.
+    // Any one missing and the whole thing is off.
+    cloudflareZone: env.CLOUDFLARE_ZONE_ID ? env.CLOUDFLARE_ZONE_ID.trim() : null,
+    customDomainTarget: env.CUSTOM_DOMAIN_TARGET ? env.CUSTOM_DOMAIN_TARGET.trim().toLowerCase() : null,
+    cloudflareToken: env.CLOUDFLARE_API_TOKEN ? env.CLOUDFLARE_API_TOKEN.trim() : null,
+
     // WAHA — the self-hosted WhatsApp HTTP API. Base URL of the server, and
     // the key it checks on every call.
     wahaUrl: env.WAHA_URL ? env.WAHA_URL.replace(/\/+$/, '') : null,

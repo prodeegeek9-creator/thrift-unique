@@ -45,6 +45,7 @@ For listings:
 - If there is a listing in progress, the first entry is that listing, with null for everything they did not change. Further entries are only for clearly different products.
 - "template" is the kind of listing that fits best, by its number.
 - "title" is short and plain, like the example given. Use what they said and what the photos plainly show.
+- "category" is the section of the shop it belongs in, one to three plain words a buyer would look under, like "Shoes" or "Phone accessories". Use one of the shop's own sections whenever one fits.
 - "description" is two or three short, honest sentences in simple English, from what they said and what the photos plainly show. No emojis, no hype, no price.
 - Price, quantity, condition and negotiable come only from their words. If they did not say it, it is null. Never estimate a price. "35k" is 35000 and "1.5m" is 1500000.
 - Name a brand only if they said it or it can be read in the photo. Never say an item is original or authentic unless they did. Never guess a size, a measurement, an age, a health detail or a year: leave it out.
@@ -65,6 +66,7 @@ export const SCHEMA = object({
     items: object({
       template: nullable('integer'),
       title: nullable('string'),
+      category: nullable('string'),
       description: nullable('string'),
       price: nullable('number'),
       condition: { type: ['string', 'null'], enum: [...CONDITIONS, null] },
@@ -85,7 +87,7 @@ export const SCHEMA = object({
 
 // What goes to the AI as the seller's message. `texts` is what they wrote and
 // said, oldest first.
-export function promptFor({ tenant, templates, catalog, draft, texts, photos = 0, videos = 0 }) {
+export function promptFor({ tenant, templates, catalog, sections = [], draft, texts, photos = 0, videos = 0 }) {
   const parts = [`Shop: ${squash(tenant?.name)}`, '', 'Kinds of listing:'];
   templates.forEach((t, i) => {
     const fields = t.fields
@@ -93,12 +95,13 @@ export function promptFor({ tenant, templates, catalog, draft, texts, photos = 0
       .map((f) => `${f.key} (${f.label}${f.unit ? `, in ${f.unit}` : ''}${f.type === 'text' ? '' : `, ${f.type}`}${f.options ? `: ${f.options.join(' | ')}` : ''})`);
     parts.push(`${i + 1}. ${t.name}${t.title_example ? `, e.g. "${t.title_example}"` : ''}${fields.length ? `. Fields: ${fields.join('; ')}` : ''}`);
   });
+  if (sections.length) parts.push('', `The shop's sections: ${sections.join(', ')}`);
   if (draft?.item) {
     const { item } = draft;
     const at = templates.findIndex((t) => t.id === item.template_id);
     parts.push('', 'Listing in progress:', JSON.stringify({
       template: at < 0 ? null : at + 1,
-      title: item.title, description: item.description, price: item.price, condition: item.condition, quantity: item.quantity,
+      title: item.title, category: item.category ?? null, description: item.description, price: item.price, condition: item.condition, quantity: item.quantity,
       fields: item.attributes, photos_already_kept: draft.images.length,
     }));
     if (draft.asked?.length) parts.push(`They were just asked for: ${draft.asked.join(', ')}`);
@@ -171,6 +174,7 @@ export function itemFrom(entry, templates, before = null, { spoke = true } = {})
   return {
     template_id: template?.id ?? null,
     title: squash(entry?.title).slice(0, MAX_TITLE) || before?.title || null,
+    category: squash(entry?.category).slice(0, 40) || before?.category || null,
     description: entry?.description == null ? before?.description ?? null : String(entry.description).trim().slice(0, MAX_DESCRIPTION) || null,
     price: said(priceOf(entry?.price)) ?? before?.price ?? null,
     condition: condition ?? before?.condition ?? null,
@@ -511,6 +515,7 @@ export function fieldsFor(draft, templates, { status, negotiable } = {}) {
   return {
     title: item.title ?? 'Unfinished listing',
     description: item.description,
+    category: item.category ?? null,
     price: item.price ?? 0,
     condition: (template ? template.uses_condition : true) ? item.condition : null,
     images,

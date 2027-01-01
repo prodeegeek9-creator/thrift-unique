@@ -7,10 +7,13 @@ import LogoLoader from '../../components/ui/LogoLoader.jsx';
 import SiteFooter from '../../components/layout/SiteFooter.jsx';
 import { firstImage, imageUrl, videoUrl } from '../../lib/images.js';
 import { showAttribute } from '../../../shared/templates.js';
-import { fetchPublicStore } from '../../lib/tenants.js';
+import { brandStyle } from '../../lib/tenants.js';
+import { fetchStorefront, storePath, useViewCount } from '../../lib/storefront.js';
 import { checkoutEnabled } from '../../lib/checkout.js';
 import CheckoutForm from '../../components/CheckoutForm.jsx';
 import PaymentInProgress from '../../components/PaymentInProgress.jsx';
+import Gallery from '../../components/Gallery.jsx';
+import { Delivery } from '../../components/StoreInfo.jsx';
 
 // One item.
 //
@@ -41,6 +44,7 @@ export default function Product() {
   const { code } = useParams();
   const [product, setProduct] = useState(null);
   const [state, setState] = useState('loading');
+  const [store, setStore] = useState(null);
   const [more, setMore] = useState([]);
   const [canPay, setCanPay] = useState(false);
   const [buying, setBuying] = useState(false);
@@ -49,21 +53,23 @@ export default function Product() {
     checkoutEnabled().then(setCanPay);
   }, []);
 
-  // A few more of the store's items, once the item itself is on screen. Its
-  // own failure is silent: this is a nicety under the thing the buyer came for.
+  // Where the store delivers, and a few more of its items, once the item
+  // itself is on screen. Its own failure is silent: this is a nicety under the
+  // thing the buyer came for.
   useEffect(() => {
     if (!product?.tenant_slug) return undefined;
-    let active = true;
-    fetchPublicStore(product.tenant_slug)
-      .then((store) => {
-        if (!active || !store) return;
-        setMore((store.products ?? []).filter((p) => p.public_code !== product.public_code).slice(0, 6));
+    const ctl = new AbortController();
+    fetchStorefront(product.tenant_slug, {}, { limit: 7, signal: ctl.signal })
+      .then((found) => {
+        if (!found?.items) return;
+        setStore(found.store);
+        setMore(found.items.items.filter((p) => p.public_code !== product.public_code).slice(0, 6));
       })
       .catch(() => {});
-    return () => {
-      active = false;
-    };
+    return () => ctl.abort();
   }, [product?.tenant_slug, product?.public_code]);
+
+  const tapped = useViewCount(product?.tenant_slug, 'item', product?.public_code);
 
   // Bumped by "Check again" while somebody else is paying for the item.
   const [reload, setReload] = useState(0);
@@ -118,14 +124,8 @@ export default function Product() {
       : null;
 
   return (
-    <Frame wide>
-      {firstImage(product) ? (
-        <img
-          src={firstImage(product)}
-          alt={product.title}
-          className="aspect-square w-full rounded-card object-cover"
-        />
-      ) : null}
+    <Frame wide store={store}>
+      <Gallery images={product.images ?? []} title={product.title} />
 
       {(product.videos ?? []).map((path) => (
         <video
@@ -182,6 +182,7 @@ export default function Product() {
             {buyInChat ? (
               <a
                 href={buyInChat}
+                onClick={tapped}
                 className="mt-2 block rounded-pill border border-green/40 py-3 text-center text-sm font-semibold text-green"
               >
                 Buy on WhatsApp
@@ -190,6 +191,7 @@ export default function Product() {
             {askLink ? (
               <a
                 href={askLink}
+                onClick={tapped}
                 className="mt-2 block rounded-pill border border-line py-3 text-center text-sm font-semibold text-ink"
               >
                 Ask on WhatsApp
@@ -199,6 +201,7 @@ export default function Product() {
         ) : askLink ? (
           <a
             href={askLink}
+            onClick={tapped}
             className="mt-6 block rounded-pill bg-green py-3 text-center text-sm font-semibold text-white"
           >
             Buy on WhatsApp
@@ -208,7 +211,7 @@ export default function Product() {
         <p className="mt-3 text-center text-xs text-muted">
           Sold by{' '}
           {product.tenant_slug ? (
-            <Link to={`/s/${product.tenant_slug}`} className="font-medium text-green">
+            <Link to={storePath(product.tenant_slug)} className="font-medium text-green">
               {product.tenant_name}
             </Link>
           ) : (
@@ -216,13 +219,15 @@ export default function Product() {
           )}{' '}
           · Secure payment through Vendwyze
         </p>
+
+        <Delivery store={store} className="mt-6" />
       </div>
 
       {more.length ? (
         <div className="mt-6 border-t border-line pt-5">
           <div className="flex items-baseline justify-between">
             <h2 className="font-display text-sm font-semibold text-ink">More from {product.tenant_name}</h2>
-            <Link to={`/s/${product.tenant_slug}`} className="text-xs font-semibold text-green">
+            <Link to={storePath(product.tenant_slug)} className="text-xs font-semibold text-green">
               See all
             </Link>
           </div>
@@ -252,9 +257,9 @@ export default function Product() {
   );
 }
 
-function Frame({ children, wide = false }) {
+function Frame({ children, wide = false, store = null }) {
   return (
-    <div className="min-h-dvh bg-bg px-4 py-6">
+    <div className="min-h-dvh bg-bg px-4 py-6" style={brandStyle(store)}>
       <div className={`mx-auto ${wide ? 'max-w-md' : 'max-w-sm'}`}>
         <div className="mb-4 flex justify-center">
           <BrandMark className="h-8 w-8" />

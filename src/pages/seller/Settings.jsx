@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import { useTenant } from '../../lib/TenantContext.jsx';
@@ -100,6 +101,13 @@ export default function Settings() {
               )
             }
           />
+          <p className="pb-1 text-xs text-muted">
+            Logo, cover photo, contact details and delivery are on the{' '}
+            <Link to="/dashboard/storefront" className="font-semibold text-green">
+              Store page
+            </Link>{' '}
+            screen.
+          </p>
           <ReadOnly label="Plan" value={tenant?.tier ?? '—'} />
           <ReadOnly
             label="Commission"

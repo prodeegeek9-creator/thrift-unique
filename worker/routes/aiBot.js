@@ -188,7 +188,7 @@ class Turn {
         purpose: 'listing_chat',
         name: 'shop_message',
         system: SYSTEM,
-        user: promptFor({ tenant, templates: this.templates, catalog, draft: this.draft, texts, photos: media.images.length, videos: media.videos.length }),
+        user: promptFor({ tenant, templates: this.templates, catalog, sections: await this.sections(), draft: this.draft, texts, photos: media.images.length, videos: media.videos.length }),
         images: media.images,
         schema: SCHEMA,
         maxTokens: 3000,
@@ -453,6 +453,15 @@ class Turn {
       `tenant_id=eq.${this.tenant.id}&status=eq.active&select=id,public_code,title,price,quantity_available,held_until&order=created_at.desc&limit=${MAX_CATALOG}`
     );
     return this.items;
+  }
+
+  // The shop's own categories, so a new item joins one instead of starting
+  // another. Nothing depends on them, so a failed read is no reason to stop.
+  async sections() {
+    const rows = await db(this.cfg)
+      .select('products', `tenant_id=eq.${this.tenant.id}&category=not.is.null&select=category&order=created_at.desc&limit=200`)
+      .catch(() => []);
+    return [...new Set(rows.map((r) => r.category))].slice(0, 30);
   }
 
   async countItems() {

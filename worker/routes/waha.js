@@ -31,7 +31,7 @@ import { refusalIn } from '../lib/limits.js';
 import { GiveUp } from '../lib/giveUp.js';
 import { isPlatformSession } from '../lib/platformNumbers.js';
 import { takeForAi } from './aiBot.js';
-import { accountForCode } from './signup.js';
+import { accountForCode, clearDetails } from './signup.js';
 import { optinCodeIn, optinConfigured, confirmOptin } from '../lib/automateNaija.js';
 import { intakeStep, receivedMessage, newSubmissionMessage, INTAKE_STATES, SELL } from '../lib/intake.js';
 import { photoIntakeStep, photoStatusMessage, PHOTO_STATES } from '../lib/photoIntake.js';
@@ -2341,8 +2341,8 @@ async function signup(cfg, event, phone) {
   }
 
   // A web account's code (routes/signup.js): the store is for that account.
-  const webEmail = await accountForCode(cfg, webCodeIn(event.body), phone).catch(() => null);
-  const result = signupStep(current, event, { webEmail });
+  const account = await accountForCode(cfg, webCodeIn(event.body), phone).catch(() => null);
+  const result = signupStep(current, event, { webEmail: account?.email ?? null, webDetails: account?.details ?? null });
 
   if (result.state === null) {
     await db(cfg).del('signups', `phone=eq.${phone}`);
@@ -2364,8 +2364,10 @@ async function signup(cfg, event, phone) {
 
   if (result.action?.type === 'provision') {
     try {
-      const { name, storeType, category, tier } = result.action;
-      const tenant = await provisionStore(cfg, { phone, name, storeType, category, tier });
+      const { name, storeType, category, tier, acceptedAt } = result.action;
+      const tenant = await provisionStore(cfg, { phone, name, storeType, category, tier, acceptedAt });
+      // Used: if this store is turned down, the next one is filled in afresh.
+      if (account?.details) await clearDetails(cfg, account.userId).catch(() => {});
       await say(cfg, null, event.from, submittedMessage(tenant.name));
     } catch (err) {
       // Put the conversation back one step, so the seller's next YES is read

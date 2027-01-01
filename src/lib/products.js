@@ -137,6 +137,21 @@ export async function fetchTemplates() {
 
 // The kind of thing this store listed last, which is nearly always the kind it
 // is about to list.
+// The sections this store's page already has, most used first, to pick from.
+export async function fetchCategories(tenantId) {
+  const { data, error } = await supabase
+    .from('products')
+    .select('category')
+    .eq('tenant_id', tenantId)
+    .not('category', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(500);
+  if (error) throw error;
+  const n = {};
+  for (const { category } of data) n[category] = (n[category] ?? 0) + 1;
+  return Object.keys(n).sort((a, b) => n[b] - n[a]);
+}
+
 export async function fetchLastTemplate(tenantId) {
   const { data, error } = await supabase
     .from('products')

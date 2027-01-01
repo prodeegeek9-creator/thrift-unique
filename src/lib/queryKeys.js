@@ -38,6 +38,8 @@ export const keys = {
 
   entitlements: (t) => ['tenant', t, 'entitlements'],
   activity: (t) => ['tenant', t, 'activity'],
+  storeSettings: (t) => ['tenant', t, 'store-settings'],
+  categories: (t) => ['tenant', t, 'categories'],
   templates: (t) => ['tenant', t, 'templates'],
 
   staff: (t) => ['tenant', t, 'staff'],

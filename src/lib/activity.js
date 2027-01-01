@@ -32,6 +32,7 @@ const ACTIONS = {
   'team.removed': 'Removed from the team:',
   'team.role': 'Changed the role of',
   'store.updated': 'Changed the store details of',
+  'storefront.updated': 'Changed the store page of',
   'store.plan': 'Changed the plan of',
 };
 export const actionLabel = (action) => ACTIONS[action] ?? action;
@@ -40,10 +41,14 @@ const FIELDS = {
   title: 'Name', description: 'Description', price: 'Price', condition: 'Condition', quantity_available: 'Stock', images: 'Photos',
   allow_negotiation: 'Offers', attributes: 'Details', template_id: 'Kind of item', role: 'Role', name: 'Store name',
   logo_url: 'Logo', brand_color: 'Colour', whatsapp_number: 'WhatsApp number', tier: 'Plan', commission_pct: 'Commission',
-  status: 'Status',
+  status: 'Status', category: 'Category',
+  about: 'About', cover_url: 'Cover photo', address: 'Address', city: 'Town', state: 'State', hours: 'Opening hours', phone: 'Phone',
+  email: 'Email', instagram: 'Instagram', delivery: 'Delivery areas', delivery_note: 'Delivery note', seo_title: 'Search title',
+  seo_description: 'Search description',
 };
 // Too long, or meaningless, to show both sides of.
-const ONLY_NAMED = ['description', 'images', 'attributes', 'template_id', 'logo_url', 'brand_color'];
+const ONLY_NAMED = ['description', 'images', 'attributes', 'template_id', 'logo_url', 'brand_color', 'about', 'cover_url', 'delivery',
+  'delivery_note', 'seo_description'];
 
 const shown = (key, v) => {
   if (v == null || v === '') return 'none';
