@@ -269,8 +269,8 @@ the chat politely.
 
 **The photos are looked at.** When the seller says *done*, the photos are saved
 (WhatsApp's own links do not last, and the summary may wait for a YES) and
-`lib/petVision.js` asks OpenAI (`gpt-4o-mini` at low photo detail, as the item photo review does) about each: is a real, live pet
-the subject, which kind, and is its face visible. Photos that do not show the
+`lib/petVision.js` asks OpenAI (`gpt-6-luna` at low photo detail) about each:
+is a real, live pet the subject, which kind, and is its face visible. Photos that do not show the
 kind of pet being listed (a person, a screenshot, a cat in a dog listing) are
 left out and the seller is told which; at least one photo must show the face,
 and that one goes first, since buyers see it first. The summary then says
@@ -781,6 +781,54 @@ Two details that are not arbitrary:
   three angles and then types "brown leather jacket" is two answers from done
   rather than five, and `done`/`ok`/`next` are filtered so they cannot become
   an item's name.
+
+### Listings by AI
+
+A store with the `ai_listing` feature (on no plan to begin with: switch it on
+for one store in the console, or tick it on a plan) can send photos, a voice
+note, a video or plain words, all at once, and gets one listing back to
+approve. Nothing is posted until the seller answers YES.
+
+- **Messages are answered together.** Each goes into `bot_inbox`, and its
+  webhook waits for the chat to go quiet. `claim_bot_turn()` gives the lot to
+  one caller. If that one dies, the minute cron takes over.
+- **`lib/aiListing.js`** is pure: what to ask the AI, what to make of the
+  answer, and every line the seller reads. The AI fills in a form
+  (`lib/ai.js`, strict JSON); none of its own words are sent as conversation.
+  A price, condition or stock only counts if the seller said something.
+- **`routes/aiBot.js`** fetches, transcribes, saves and sends.
+- **Changing what is listed** ("I sold the red gown", "make the bag 30k") always
+  asks YES or NO first, and is saved against the stock the seller was shown.
+- **When the AI can't**, for whatever reason, the question-by-question flow
+  above takes over. Without `OPENAI_API_KEY` nobody has AI listings.
+- Each listing started counts once against `ai_listings`. Commands and
+  questions don't.
+
+There is no auto-publish. `AI_MODEL`, `AI_TRANSCRIBE_MODEL` and
+`AI_IMAGE_DETAIL` change the models; change the `OPENAI_PRICE_*` values with them.
+
+### Looking after the numbers
+
+WAHA is not an official client, so a number can be banned.
+
+- **Pace.** Every send waits its turn for that number (`sendSlot()`, backed by
+  `whatsapp_send_slot()`). Messages to people who never wrote first wait
+  longer and have a daily cap (Console, WhatsApp).
+- **Spares.** Vendwyze's own numbers are rows in `platform_numbers`, added,
+  linked by QR and switched in the console, with no deploy. `WAHA_SESSION` and
+  `VITE_WHATSAPP_NUMBER` are only the fallback. A message to a spare is
+  answered from that spare.
+- **Alerts.** `routes/healthCheck.js` asks every five minutes. Anything down
+  for ten minutes is told once: a store's number to its owner; ours, the WAHA
+  server or the AI to the console, the alert phone (from another number that
+  works) and `ALERT_WEBHOOK_URL`, a Worker secret that gets `{ title, text }`.
+
+### Importing a file
+
+`/dashboard/listings/import` reads a CSV in the browser and matches its
+columns. `shared/importRows.js` reads a row for both the preview and the Worker,
+and the `import.run` job makes the listings a few at a time. Complete rows go
+live; the rest become drafts that say what is missing.
 
 ### Replays
 

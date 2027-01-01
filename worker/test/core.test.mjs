@@ -209,6 +209,19 @@ test('a stock change is refused when one sold in the meantime', async () => {
   } finally { restore(); }
 });
 
+test('a draft is only published when asked, and a video has to be the store\'s own', async () => {
+  const { sb, restore } = setup();
+  Object.assign(sb.tables.products[0], { status: 'draft', videos: [`${TENANT}/old.mp4`] });
+  const body = { tenant: TENANT, id: LISTING, title: 'Jacket', price: 5000, condition: 'good', images: [photo()], quantity: 2 };
+  try {
+    assert.equal((await call('/api/listings/save', { body })).status, 200);
+    assert.deepEqual([sb.tables.products[0].status, sb.tables.products[0].videos.length], ['draft', 1]);
+    assert.equal((await call('/api/listings/save', { body: { ...body, videos: [`${OTHER}/v.mp4`] } })).status, 400);
+    assert.equal((await call('/api/listings/save', { body: { ...body, videos: [], publish: true } })).status, 200);
+    assert.deepEqual([sb.tables.products[0].status, sb.tables.products[0].videos], ['active', []]);
+  } finally { restore(); }
+});
+
 test('a full plan says so in its own words', async () => {
   const { restore } = setup({
     rpcs: { save_listing: () => failure(409, 'PT409', 'Your plan has room for 10 live listings.', 'limit_reached') },

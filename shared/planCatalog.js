@@ -1,4 +1,4 @@
-// The plan catalogue as migration 0056 seeds it.
+// The plan catalogue as migrations 0056 and 0058 seed it.
 //
 // The live one is in the database and edited in the admin console (Plans).
 // This copy is only what the Worker and the dashboard use until they have
@@ -16,6 +16,7 @@ export const DEFAULT_CATALOG = {
     {"key": "contacts", "name": "Buyer list", "status": "live", "sort_order": 10},
     {"key": "disputes", "name": "Dispute handling", "status": "live", "sort_order": 20},
     {"key": "escrow", "name": "Buyer protection", "status": "live", "sort_order": 30},
+    {"key": "ai_listing", "name": "AI listings on WhatsApp", "status": "live", "sort_order": 35},
     {"key": "whatsapp_checkout", "name": "Checkout inside WhatsApp", "status": "live", "sort_order": 40},
     {"key": "photo_review", "name": "AI photo checks", "status": "live", "sort_order": 50},
     {"key": "analytics", "name": "Sales analytics", "status": "live", "sort_order": 60},
@@ -30,7 +31,7 @@ export const DEFAULT_CATALOG = {
   meters: [
     {"key": "active_listings", "kind": "level", "name": "Live listings", "status": "live", "sort_order": 10},
     {"key": "team_members", "kind": "level", "name": "Team members", "status": "live", "sort_order": 20},
-    {"key": "ai_listings", "kind": "monthly", "name": "AI listings", "status": "soon", "sort_order": 30},
+    {"key": "ai_listings", "kind": "monthly", "name": "AI listings", "status": "live", "sort_order": 30},
     {"key": "ai_images", "kind": "monthly", "name": "AI images", "status": "soon", "sort_order": 40},
     {"key": "assistant_replies", "kind": "monthly", "name": "Assistant replies", "status": "soon", "sort_order": 50},
     {"key": "websites", "kind": "level", "name": "Connected websites", "status": "soon", "sort_order": 60},

@@ -27,6 +27,10 @@ export function imageUrl(path) {
   return `${BASE}/storage/v1/object/public/${BUCKET}/${path}`;
 }
 
+// A listing's video, in a bucket of its own (migration 0058).
+export const videoUrl = (path) =>
+  path && BASE ? `${BASE}/storage/v1/object/public/product-videos/${path}` : null;
+
 // The first photo, resolved, or null. Almost every caller wants exactly this —
 // a thumbnail in a list, the hero on a product page, the image in a link
 // preview.

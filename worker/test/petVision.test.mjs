@@ -42,7 +42,7 @@ test('the photos go out as images at low detail, asked for as strict JSON, and a
       assert.equal(calls[0].url, 'https://api.openai.com/v1/chat/completions');
       assert.equal(calls[0].init.headers.Authorization, 'Bearer sk-test');
       const sent = JSON.parse(calls[0].init.body);
-      assert.equal(sent.model, 'gpt-4o-mini');
+      assert.equal(sent.model, 'gpt-6-luna');
       assert.equal(sent.response_format.type, 'json_schema');
       assert.equal(sent.response_format.json_schema.strict, true);
       assert.deepEqual(sent.response_format.json_schema.schema.properties.photos.items.properties.kind.enum, KINDS);

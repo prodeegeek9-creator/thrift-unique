@@ -56,6 +56,14 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     listing_templates: [],
     listing_template_versions: [],
     jobs: [],
+    ai_usage: [],
+    bot_inbox: [],
+    platform_numbers: [],
+    whatsapp_settings: [],
+    whatsapp_pace: [],
+    service_health: [],
+    import_batches: [],
+    import_rows: [],
     ...structuredClone(seed),
   };
 
@@ -93,6 +101,8 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     listing_photos: ['tenant_id', 'source_message_id'],
     // The draft filer can run twice; the item is filed once.
     submissions: 'draft_id',
+    bot_inbox: 'external_id',
+    service_health: 'key',
   };
 
   // Column defaults the real tables have, which the code reads back.
@@ -144,6 +154,14 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
       }
       return row;
     },
+    // Quiet and leases are the real function's business.
+    claim_bot_turn(a) {
+      const open = tables.bot_inbox.filter((r) => r.tenant_id === a.p_tenant && r.chat_id === a.p_chat && !r.done_at);
+      if (open.some((r) => r.claimed_at)) return [];
+      for (const r of open) r.claimed_at = new Date().toISOString();
+      return open;
+    },
+    consume_usage: () => ({ ok: true }),
     claim_jobs(a) {
       const due = tables.jobs.filter((j) => j.status === 'queued' && new Date(j.run_at) <= new Date()).slice(0, a.p_limit);
       for (const j of due) Object.assign(j, { status: 'running', attempts: j.attempts + 1 });

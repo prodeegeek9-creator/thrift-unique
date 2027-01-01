@@ -19,6 +19,7 @@ export const FIELD_TYPES = {
   multiselect: 'Choose several',
   boolean: 'Yes or no',
   image: 'Extra photo',
+  video: 'Video',
 };
 export const MAX_FIELDS = 40;
 const MAX_TEXT = 200;
@@ -128,7 +129,8 @@ function clean(field, value) {
       if (typeof value !== 'boolean') throw new Error('must be yes or no');
       return value;
     case 'image':
-      if (typeof value !== 'string' || value.length > 300) throw new Error('must be a photo');
+    case 'video':
+      if (typeof value !== 'string' || value.length > 300) throw new Error(`must be a ${field.type === 'image' ? 'photo' : 'video'}`);
       return value;
     default:
       throw new Error("can't be filled in here");
@@ -152,8 +154,8 @@ export function checkAttributes(fields, values) {
   return { attributes, problems };
 }
 
-// An answer in words, for a product page or a caption. Photos are left to the
-// page that can show them.
+// An answer in words, for a product page or a caption. Photos and videos
+// are left to the page that can show them.
 export function showAttribute(field, value) {
   if (value == null || value === '') return null;
   switch (field.type) {
@@ -168,6 +170,7 @@ export function showAttribute(field, value) {
     case 'boolean':
       return value ? 'Yes' : 'No';
     case 'image':
+    case 'video':
       return null;
     default:
       return String(value);

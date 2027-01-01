@@ -9,7 +9,7 @@
 
 import { require_ } from '../lib/env.js';
 import { db } from '../lib/supabase.js';
-import { chatId } from '../lib/waha.js';
+import { chatId, sendSlot } from '../lib/waha.js';
 import { petInviteMessage } from '../lib/petIntake.js';
 import { say, petListingsPaused } from './waha.js';
 
@@ -59,6 +59,14 @@ export async function sendPetInvites(env, { limit = 10 } = {}) {
       if (!tenant || !on?.enabled || !tenant.waha_session || tenant.status === 'suspended' || tenant.billing_status === 'paused') {
         await fail('The store is not set up to take pet listings over WhatsApp');
         continue;
+      }
+
+      // They haven't written to this number, so it goes slowly and only so many
+      // a day (lib/waha.js). Once today's are used up, the rest wait.
+      if (!(await sendSlot(cfg, tenant.waha_session, { cold: true }))) {
+        await db(cfg).update('pet_invites', `id=eq.${invite.id}`, { status: 'pending' }, { returning: false });
+        out.skipped += 1;
+        break;
       }
 
       const browseUrl = cfg.petListingsUrl ? `${new URL(cfg.petListingsUrl).origin}/pets.html` : null;

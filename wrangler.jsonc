@@ -55,12 +55,14 @@
     // PET_SOCIAL_KEY secret, never here; without one the call goes unsigned.
     "PET_SOCIAL_URL": "https://n8n.prodeegee.com/webhook/puppyplace-pet-approved",
 
-    // What the pet photo checks cost (ai_usage.cost_usd): US dollars per million
-    // tokens for gpt-4o-mini, the default model. Change them with the model
-    // (PET_VISION_MODEL).
-    "OPENAI_PRICE_INPUT_PER_M": "0.15",
-    "OPENAI_PRICE_CACHED_PER_M": "0.075",
-    "OPENAI_PRICE_OUTPUT_PER_M": "0.60",
+    // What the AI costs (ai_usage.cost_usd): US dollars per million tokens for
+    // gpt-6-luna, the default model, and per minute of voice note for
+    // gpt-transcribe. Change them with the models (AI_MODEL, PET_VISION_MODEL,
+    // AI_TRANSCRIBE_MODEL). OpenAI switches gpt-4o-mini off on 14 January 2027.
+    "OPENAI_PRICE_INPUT_PER_M": "0.10",
+    "OPENAI_PRICE_CACHED_PER_M": "0.01",
+    "OPENAI_PRICE_OUTPUT_PER_M": "0.50",
+    "OPENAI_PRICE_TRANSCRIBE_PER_MINUTE": "0.0045",
 
     // Automate Naija, which sends its student alerts from the platform number
     // and decides what a student's AN- opt-in code means (worker/lib/

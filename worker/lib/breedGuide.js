@@ -8,7 +8,8 @@
 // key, a breed that is not one, or an error means no guide is filed, and the
 // next listing of that breed simply tries again.
 
-import { DEFAULT_VISION_MODEL, cost } from './petVision.js';
+import { DEFAULT_VISION_MODEL } from './petVision.js';
+import { cost, effortFor, noteRefusal } from './ai.js';
 
 const MAX_PART = 420;
 
@@ -65,13 +66,17 @@ export async function writeBreedGuide(cfg, { breed, type }) {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.openaiKey}` },
       body: JSON.stringify({
         model,
+        ...effortFor(model),
         messages: [{ role: 'user', content: guidePrompt(name, type) }],
         response_format: { type: 'json_schema', json_schema: { name: 'breed_guide', strict: true, schema: SCHEMA } },
         max_completion_tokens: 500,
       }),
       signal: AbortSignal.timeout(25_000),
     });
-    if (!res.ok) return { error: `OpenAI said HTTP ${res.status}` };
+    if (!res.ok) {
+      await noteRefusal(cfg, res.status, `OpenAI said HTTP ${res.status}`);
+      return { error: `OpenAI said HTTP ${res.status}` };
+    }
 
     const body = await res.json();
     const text = body?.choices?.[0]?.message?.content;

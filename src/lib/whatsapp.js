@@ -6,16 +6,57 @@
 // fallback for when a seller is already at a desk. Every listing surface
 // should lead here first.
 
+import { useSyncExternalStore } from 'react';
 import { checkedWhatsappNumber } from './phone.js';
 
-const BOT_NUMBER = import.meta.env.VITE_WHATSAPP_NUMBER;
+// The number in use. The console can move to a spare without a deploy, so the
+// one built in is only the first guess: the last one heard of is remembered,
+// and the Worker is asked once per visit.
+const BUILT_IN = import.meta.env.VITE_WHATSAPP_NUMBER;
+const KEPT = 'vw-whatsapp-number';
+const isNumber = (v) => /^\d{10,15}$/.test(v ?? '');
+let botNumber = BUILT_IN;
+try {
+  const kept = localStorage.getItem(KEPT);
+  if (BUILT_IN && isNumber(kept)) botNumber = kept;
+} catch { /* storage switched off */ }
+
+const listeners = new Set();
+let asked = false;
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/whatsapp-number');
+    const { phone } = res.ok ? await res.json() : {};
+    if (!isNumber(phone) || phone === botNumber) return;
+    botNumber = phone;
+    listeners.forEach((l) => l());
+    localStorage.setItem(KEPT, phone);
+  } catch { /* the one we have stands */ }
+}
+
+// Called once, at the top of the app, so that every link below is drawn again
+// if the number turns out to have moved.
+export function useBotNumber() {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      if (!asked && BUILT_IN) {
+        asked = true;
+        refresh();
+      }
+      return () => listeners.delete(listener);
+    },
+    () => botNumber
+  );
+}
 
 export function botConfigured() {
-  return Boolean(BOT_NUMBER);
+  return Boolean(botNumber);
 }
 
 export function checkStoreWhatsapp(raw) {
-  return checkedWhatsappNumber(raw, BOT_NUMBER);
+  return checkedWhatsappNumber(raw, botNumber);
 }
 
 // For somebody with an account but no store yet: the bot is where a store
@@ -24,7 +65,7 @@ export function checkStoreWhatsapp(raw) {
 // Where businesses message to open a store, so the homepage prints it as well
 // as linking it, for somebody who wants to save it or dial it.
 export function botNumberDisplay() {
-  const n = String(BOT_NUMBER ?? '').replace(/\D/g, '');
+  const n = String(botNumber ?? '').replace(/\D/g, '');
   if (!n) return null;
   const m = /^(234)(\d{3})(\d{3})(\d{4})$/.exec(n);
   return m ? `+${m[1]} ${m[2]} ${m[3]} ${m[4]}` : `+${n}`;
@@ -33,9 +74,9 @@ export function botNumberDisplay() {
 // With a web account's code (VW-…), the bot opens the store for that account
 // and doesn't ask for an email (worker/routes/signup.js).
 export function setupDeepLink(code = null) {
-  if (!BOT_NUMBER) return null;
+  if (!botNumber) return null;
   const text = code ? `Hi! I want to set up my store. My Vendwyze code is ${code}` : 'Hi! I want to set up my store.';
-  return `https://wa.me/${BOT_NUMBER}?text=${encodeURIComponent(text)}`;
+  return `https://wa.me/${botNumber}?text=${encodeURIComponent(text)}`;
 }
 
 // The bot answers one number for every tenant, so the opening message has to
@@ -48,22 +89,22 @@ export function setupDeepLink(code = null) {
 // one seller, one number, several stores — lands in the right place without
 // an extra round of questions.
 export function listingDeepLink(tenant, { prefill } = {}) {
-  if (!BOT_NUMBER) return null;
+  if (!botNumber) return null;
 
   const lines = ['Hi! I want to list a new item.'];
   if (tenant?.slug) lines.push(`Store: ${tenant.slug}`);
   if (prefill) lines.push(prefill);
 
-  return `https://wa.me/${BOT_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
+  return `https://wa.me/${botNumber}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
 
 // The support entry point behind the Help nav item. Business tier gets a
 // dedicated support bot; everyone else reaches the same number with a subject
 // line that routes them.
 export function supportDeepLink(tenant) {
-  if (!BOT_NUMBER) return null;
+  if (!botNumber) return null;
   const text = tenant?.slug
     ? `Support request — store: ${tenant.slug}`
     : 'Support request';
-  return `https://wa.me/${BOT_NUMBER}?text=${encodeURIComponent(text)}`;
+  return `https://wa.me/${botNumber}?text=${encodeURIComponent(text)}`;
 }

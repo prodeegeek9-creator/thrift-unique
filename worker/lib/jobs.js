@@ -1,6 +1,7 @@
 import { require_, originOf } from './env.js';
 import { db } from './supabase.js';
 import { postStatusJob } from '../routes/waha.js';
+import { runImport } from '../routes/imports.js';
 import { GiveUp } from './giveUp.js';
 
 // Work that happens after a save, kept in the jobs table (migration 0056).
@@ -15,6 +16,7 @@ import { GiveUp } from './giveUp.js';
 // Throwing tries again later; throwing GiveUp doesn't.
 const HANDLERS = {
   'status.post': postStatusJob,
+  'import.run': runImport,
 };
 
 const BATCH = 5;

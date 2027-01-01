@@ -17,6 +17,8 @@
 // Including the API key header, which is read in
 // core/auth/HeaderOrQueryApiKeyStrategy.ts as `req.headers['x-api-key']`.
 // Express lower-cases header names, so the casing here is cosmetic.
+import { db } from './supabase.js';
+
 const API_KEY_HEADER = 'X-Api-Key';
 
 // A chat id is the phone number without a `+`, suffixed. Group chats use
@@ -146,6 +148,63 @@ export async function createSession(cfg, tenant, { webhookUrl, secret }) {
       },
     },
   });
+}
+
+// One of Vendwyze's own numbers, set up as deploy/waha/pair.sh does it: full
+// sync, because the bot has to turn a hidden sender into the number a store is
+// registered by.
+const platformConfig = ({ webhookUrl, secret }) => ({
+  webhooks: [{ url: webhookUrl, events: ['message', 'session.status'], customHeaders: [{ name: 'X-Thrift-Secret', value: secret }] }],
+  noweb: { store: { enabled: true, fullSync: true } },
+});
+
+export async function createPlatformSession(cfg, session, hook) {
+  return client(cfg)('/api/sessions', { method: 'POST', body: { name: session, config: platformConfig(hook) } });
+}
+
+// One that is linked, pointed here again. It keeps its login, and restarts.
+export async function updatePlatformSession(cfg, session, hook) {
+  return client(cfg)(`/api/sessions/${encodeURIComponent(session)}`, { method: 'PUT', body: { config: platformConfig(hook) } });
+}
+
+// A session ready to show a QR: made, or made again, then started. `create`
+// makes it.
+//
+// STARTING counts as dead here: Link is only offered again once a session has
+// sat in STARTING for a minute without a QR, and starting one that is already
+// starting does nothing, so without this nobody could ever get past it.
+//
+// A dead session is made again from nothing, the way the first link was: one
+// that WhatsApp logged out keeps its old login, and stopping and starting it
+// just fails again without ever showing a QR. If it cannot be made again, fall
+// back to stopping it, which WAHA requires before it will start a session that
+// failed.
+export async function openForLinking(cfg, name, create) {
+  const ignoreRefusal = (err) => {
+    if (!(err instanceof WahaError)) throw err;
+  };
+  const existing = await getSession(cfg, name);
+  if (!existing) {
+    await create();
+  } else if (['FAILED', 'STOPPED', 'STARTING'].includes(existing.status)) {
+    try {
+      await deleteSession(cfg, name);
+      await create();
+    } catch (err) {
+      ignoreRefusal(err);
+      console.warn('waha session rebuild failed, restarting it instead:', err.message);
+      await stopSession(cfg, name).catch(ignoreRefusal);
+    }
+  }
+  // Starting a session that is already running is a 4xx, not a problem.
+  await startSession(cfg, name).catch(ignoreRefusal);
+}
+
+// Every session WAHA has, running or not: [{ name, status, me }].
+export async function listSessions(cfg) {
+  const call = client(cfg);
+  const found = await call('/api/sessions?all=true');
+  return Array.isArray(found) ? found : [];
 }
 
 // A store linked before checkout-in-WhatsApp has the old event list. Brought
@@ -286,6 +345,39 @@ function base64(bytes) {
   return btoa(binary);
 }
 
+// ── PACE ─────────────────────────────────────────────────────────────────────
+//
+// WhatsApp bans numbers that send like a machine, and WAHA is not an official
+// client, so each number sends one message at a time with a gap in between.
+// The gaps are kept in the database (whatsapp_send_slot, migration 0058),
+// because two Workers can be sending from the same number at once.
+//
+// A cold message goes to somebody who hasn't written to the number first. It
+// waits far longer, and only so many may go in a day.
+
+const GAP_MS = 1_200;
+const COLD_GAP_MS = 20_000;
+// A reply is never held longer than this, however busy the number is.
+const MAX_REPLY_WAIT_MS = 8_000;
+
+// False when today's cold messages are used up; otherwise waits its turn. If
+// the database can't say, the message goes.
+export async function sendSlot(cfg, session, { cold = false } = {}) {
+  if (!cfg.supabaseUrl || !cfg.serviceKey) return true;
+  const gap = (cold ? COLD_GAP_MS : GAP_MS) * (1 + Math.random() * 0.6);
+  let slot;
+  try {
+    slot = await db(cfg).rpc('whatsapp_send_slot', { p_session: session, p_gap_ms: Math.round(gap), p_cold: cold });
+  } catch (err) {
+    console.warn('no send slot:', err?.message ?? err);
+    return true;
+  }
+  if (slot?.refused) return false;
+  const wait = Math.min(Number(slot?.wait_ms) || 0, cold ? 600_000 : MAX_REPLY_WAIT_MS);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  return true;
+}
+
 // ── MESSAGES ─────────────────────────────────────────────────────────────────
 
 // "typing…" in the chat until the next message is sent, which clears it.
@@ -306,6 +398,7 @@ export function typingDelay(cfg, text) {
 // the one way to say *which* of four photos sent together was the blurry one.
 export async function sendText(cfg, session, to, text, { replyTo } = {}) {
   const call = client(cfg);
+  await sendSlot(cfg, session);
   return call('/api/sendText', {
     method: 'POST',
     body: { session, chatId: to, text, ...(replyTo ? { reply_to: replyTo } : {}) },
@@ -346,6 +439,7 @@ export async function rejectCall(cfg, session, { from, id }) {
 // A photo in a chat, by URL (WAHA fetches it). Used for the share kit.
 export async function sendImage(cfg, session, to, { url, caption = '', mimetype = 'image/jpeg' }) {
   const call = client(cfg);
+  await sendSlot(cfg, session);
   return call('/api/sendImage', {
     method: 'POST',
     body: { session, chatId: to, file: { url, mimetype, filename: 'item.jpg' }, caption },
@@ -373,6 +467,7 @@ export async function postImageStatus(cfg, session, { url, caption, mimetype = '
     .then((r) => r?.id ?? null)
     .catch(() => null);
 
+  await sendSlot(cfg, session);
   const sent = await call(`${base}/image`, {
     method: 'POST',
     body: {

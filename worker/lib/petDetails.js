@@ -9,7 +9,8 @@
 // check it can only help: no key, a timeout or an answer that cannot be read
 // returns null or { error }, and the seller goes on to the summary unchecked.
 
-import { DEFAULT_VISION_MODEL, cost } from './petVision.js';
+import { DEFAULT_VISION_MODEL } from './petVision.js';
+import { cost, effortFor, noteRefusal } from './ai.js';
 import { DETAIL_FIELDS, detailsForCheck } from './petIntake.js';
 
 const SCHEMA = {
@@ -61,13 +62,17 @@ export async function checkPetDetails(cfg, draft) {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.openaiKey}` },
       body: JSON.stringify({
         model,
+        ...effortFor(model),
         messages: [{ role: 'user', content: prompt }],
         response_format: { type: 'json_schema', json_schema: { name: 'listing_check', strict: true, schema: SCHEMA } },
         max_completion_tokens: 200,
       }),
       signal: AbortSignal.timeout(12_000),
     });
-    if (!res.ok) return { error: `OpenAI said HTTP ${res.status}` };
+    if (!res.ok) {
+      await noteRefusal(cfg, res.status, `OpenAI said HTTP ${res.status}`);
+      return { error: `OpenAI said HTTP ${res.status}` };
+    }
 
     const body = await res.json();
     const text = body?.choices?.[0]?.message?.content;

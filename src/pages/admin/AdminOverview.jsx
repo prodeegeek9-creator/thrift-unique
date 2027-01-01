@@ -37,6 +37,15 @@ export default function AdminOverview() {
         </Link>
       ) : null}
 
+      {(data?.down ?? []).length ? (
+        <Link to="/admin/whatsapp" className="mb-4 flex items-start gap-3 rounded-card border border-red/30 bg-red-lt p-4 text-sm text-red">
+          <Icon name="bell" className="h-5 w-5 shrink-0" />
+          <span>
+            <strong>Not working:</strong> {data.down.join(', ')}. See the WhatsApp page.
+          </span>
+        </Link>
+      ) : null}
+
       <PlatformCard platform={data?.platform} loading={isLoading} />
 
       {/* The daily check against Paystack stopping is silent otherwise: the
@@ -226,13 +235,13 @@ function PlatformCard({ platform, loading }) {
       platform.status === 'UNREACHABLE'
         ? `The WAHA server did not answer (${platform.error ?? 'no response'}).`
         : platform.status === 'MISSING'
-          ? `WAHA has no session called ${platform.session}. Run pair.sh on the server.`
-          : `WAHA reports the session as ${platform.status}. Relink it with pair.sh on the server.`
+          ? `WAHA has no session called ${platform.session}. Link it on the WhatsApp page.`
+          : `WAHA reports the session as ${platform.status}. Link it again on the WhatsApp page.`
     );
   }
   if (working && platform.webhookOk === false) {
     problems.push(
-      `WAHA sends messages to ${platform.webhooks.join(', ') || 'nowhere'}, not ${platform.expectedWebhook}. Re-run pair.sh to point it here.`
+      `WAHA sends messages to ${platform.webhooks.join(', ') || 'nowhere'}, not ${platform.expectedWebhook}. Link it again on the WhatsApp page to point it here.`
     );
   }
 
@@ -263,6 +272,12 @@ function PlatformCard({ platform, loading }) {
           {p}
         </p>
       ))}
+
+      {problems.length ? (
+        <Link to="/admin/whatsapp" className="mt-3 inline-block rounded-pill bg-red px-4 py-2 text-xs font-semibold text-white">
+          Open the WhatsApp page
+        </Link>
+      ) : null}
 
       <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
         <div>

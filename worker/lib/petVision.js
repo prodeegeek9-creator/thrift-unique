@@ -7,7 +7,9 @@
 // that is not what was asked for) returns null, and the conversation carries
 // on unchecked.
 
-export const DEFAULT_VISION_MODEL = 'gpt-4o-mini';
+import { DEFAULT_MODEL, cost, effortFor, noteRefusal, reason, toBase64 } from './ai.js';
+
+export const DEFAULT_VISION_MODEL = DEFAULT_MODEL;
 // 'low' is one 512px view and a small fixed number of tokens a photo; 'high'
 // reads a WhatsApp photo as tiles and costs thirty thousand or so. Whether a
 // pet is in the picture and its face shows does not need the detail.
@@ -61,14 +63,6 @@ const SCHEMA = {
   },
 };
 
-function toBase64(bytes) {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
 // Fetch the photos we have already saved. A photo that cannot be read is
 // left unchecked (null), not refused.
 export async function loadPhotos(urls) {
@@ -86,23 +80,6 @@ export async function loadPhotos(urls) {
       }
     })
   );
-}
-
-// What a call cost, in the shape ai_usage takes, priced when the Worker has the
-// same per-million prices the photo-review service uses.
-export function cost(cfg, input, cached, output) {
-  const { priceInput, priceCached, priceOutput } = cfg;
-  if (![priceInput, priceCached, priceOutput].every((n) => Number.isFinite(n))) return null;
-  return Number((((input - cached) * priceInput + cached * priceCached + output * priceOutput) / 1e6).toFixed(6));
-}
-
-// What OpenAI said was wrong, in a few words and never with a key in it.
-function reason(text) {
-  let message = '';
-  try {
-    message = JSON.parse(text)?.error?.message ?? '';
-  } catch { /* not JSON */ }
-  return String(message).replace(/sk-[A-Za-z0-9_*.-]+/g, 'sk-…').replace(/\s+/g, ' ').trim().slice(0, 120);
 }
 
 // photos: [{ bytes, type } | null] →
@@ -123,6 +100,7 @@ export async function checkPetPhotos(cfg, photos) {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.openaiKey}` },
       body: JSON.stringify({
         model,
+        ...effortFor(model),
         messages: [
           {
             role: 'user',
@@ -143,6 +121,7 @@ export async function checkPetPhotos(cfg, photos) {
     if (!res.ok) {
       const why = reason(await res.text().catch(() => ''));
       console.error('pet photo check refused:', res.status, why);
+      await noteRefusal(cfg, res.status, `OpenAI said HTTP ${res.status}${why ? `: ${why}` : ''}`);
       return { error: `OpenAI said HTTP ${res.status}${why ? `: ${why}` : ''}` };
     }
 

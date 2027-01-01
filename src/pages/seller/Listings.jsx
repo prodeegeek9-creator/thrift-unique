@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import Icon from '../../components/ui/Icon.jsx';
@@ -27,7 +28,7 @@ export default function Listings() {
   const { tenant } = useTenant();
   const tenantId = tenant?.id;
   const toast = useToast();
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState(useSearchParams()[0].get('status') === 'draft' ? 'draft' : 'all');
   const [search, setSearch] = useState('');
   // null: closed. 'new': adding. Otherwise the id being edited.
   const [editing, setEditing] = useState(null);
@@ -72,6 +73,12 @@ export default function Listings() {
                 Add on WhatsApp
               </a>
             ) : null}
+            <Link
+              to="/dashboard/listings/import"
+              className="inline-flex items-center rounded-pill border border-line bg-surface px-4 py-2 text-sm font-semibold text-ink hover:bg-surface-2"
+            >
+              Import a file
+            </Link>
             <button
               type="button"
               onClick={() => setEditing('new')}
@@ -105,6 +112,8 @@ export default function Listings() {
             { id: 'all', label: 'All', n: counts?.all },
             { id: 'active', label: 'Active', n: counts?.active },
             { id: 'sold', label: 'Sold', n: counts?.sold },
+            // Only when there is something to finish.
+            ...(counts?.draft || filter === 'draft' ? [{ id: 'draft', label: 'Drafts', n: counts?.draft }] : []),
           ].map((chip) => (
             <button
               key={chip.id}
@@ -132,7 +141,7 @@ export default function Listings() {
       ) : !listings?.length ? (
         <EmptyState
           icon="listings"
-          title={search ? 'Nothing matches that' : 'No listings yet'}
+          title={search ? 'Nothing matches that' : filter === 'draft' ? 'No drafts' : 'No listings yet'}
           body={
             search
               ? 'Try a different word, or clear the search.'
@@ -183,7 +192,7 @@ export default function Listings() {
               <div className="flex flex-1 flex-col p-3">
                 <h3 className="truncate text-sm font-medium text-ink">{item.title}</h3>
                 <p className="mt-0.5 font-display text-base font-semibold text-ink">
-                  {formatNaira(item.price)}
+                  {item.status === 'draft' && !Number(item.price) ? 'No price yet' : formatNaira(item.price)}
                 </p>
                 <p className="mt-0.5 text-xs text-muted">
                   {[
@@ -205,7 +214,7 @@ export default function Listings() {
                     onClick={() => setEditing(item.id)}
                     className="flex-1 rounded-lg border border-line py-1.5 text-xs font-medium text-ink hover:bg-surface-2"
                   >
-                    Edit
+                    {item.status === 'draft' ? 'Finish it' : 'Edit'}
                   </button>
                   {item.status === 'active' ? (
                     <button
@@ -215,7 +224,7 @@ export default function Listings() {
                     >
                       Share
                     </button>
-                  ) : (
+                  ) : item.status === 'draft' ? null : (
                     <button
                       type="button"
                       title="Copy link"
