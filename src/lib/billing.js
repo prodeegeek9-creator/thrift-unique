@@ -1,8 +1,8 @@
 import { supabase } from './supabase.js';
-import { FLAG_MIN_TIER, TIERS, hasFeature, minTierFor } from './features.js';
+import { allFeatures, hasFeature } from './features.js';
 import { callWorker } from './api.js';
 
-// The plan card, the usage counters and the two feature columns.
+// The plan card, the usage counters and the feature list.
 
 // Usage this month: "Listings 24 · Orders 9 · Social posts 68".
 //
@@ -45,55 +45,11 @@ export async function fetchUsage(tenantId) {
   };
 }
 
-// The two columns on the Billing screen: what this plan includes, and what the
-// next one up would add.
-//
-// Both are derived from FLAG_MIN_TIER so a flag that moves between tiers moves
-// in one file and this screen follows. Hand-written lists here would be a
-// third copy of the tier map, and the one most likely to go stale — it is
-// marketing copy, so nobody greps it when the product changes.
+// What this store has, by name.
 export function planFeatures(tenant) {
-  if (!tenant) return { included: [], locked: [] };
-
-  const included = [];
-  const locked = [];
-
-  for (const flag of Object.keys(FLAG_MIN_TIER)) {
-    (hasFeature(tenant, flag) ? included : locked).push({
-      flag,
-      label: FEATURE_LABELS[flag] ?? flag,
-      minTier: minTierFor(flag),
-    });
-  }
-
-  return { included, locked };
+  if (!tenant) return [];
+  return allFeatures().filter((f) => hasFeature(tenant, f.key));
 }
-
-// The tier above this one, or null at the top. Drives the "Explore Business"
-// panel, which should not appear to somebody already on Business.
-export function nextTier(tenant) {
-  if (!tenant) return null;
-  const i = TIERS.indexOf(tenant.tier);
-  return i >= 0 && i < TIERS.length - 1 ? TIERS[i + 1] : null;
-}
-
-// Short labels for the feature checklists. Deliberately in the seller's terms
-// rather than the flag's: "Buyer protection", not "escrow".
-const FEATURE_LABELS = {
-  contacts: 'Buyer tracking',
-  disputes: 'Dispute support',
-  escrow: 'Escrow payments',
-  whatsapp_checkout: 'Checkout inside WhatsApp',
-  publish_instagram: 'Instagram',
-  publish_facebook: 'Facebook',
-  photo_review: 'AI photo checks',
-  analytics: 'Advanced analytics',
-  team: 'Staff accounts',
-  publish_tiktok: 'TikTok',
-  catalog_sync: 'WooCommerce sync',
-  ai_match: 'AI product matching',
-  priority_support: 'Dedicated support',
-};
 
 // WhatsApp Status is on every tier and so has no flag, but the Billing screen
 // still lists it — it is the thing the whole product is built around, and a
@@ -108,9 +64,7 @@ function startOfMonth() {
 // ── THE PLAN FEE ─────────────────────────────────────────────────────────────
 //
 // Charged by the Worker (worker/lib/billing.js), which holds the prices, the
-// invoices and any saved card. Kept in step with PLAN_PRICES there.
-export const PLAN_PRICES = { starter: 10000, growth: 25000, business: 75000 };
-export const TRIAL_DAYS = 14;
+// invoices and any saved card.
 
 export const fetchBillingSummary = (tenantId) =>
   callWorker(`/api/billing?tenant=${encodeURIComponent(tenantId)}`, { method: 'GET' });
@@ -118,6 +72,10 @@ export const fetchBillingSummary = (tenantId) =>
 export const payPlanNow = (tenantId) => callWorker('/api/billing/pay-now', { body: { tenant: tenantId } });
 
 export const setAutoRenew = (tenantId, on) => callWorker('/api/billing/auto-renew', { body: { tenant: tenantId, on } });
+
+// What this store can use and what is left: { plan, addons, limits }.
+export const fetchEntitlements = (tenantId) =>
+  callWorker(`/api/entitlements?tenant=${encodeURIComponent(tenantId)}`, { method: 'GET' });
 
 // The public pay page, /billing/pay/<ref>: no login, the reference is the key.
 export async function fetchPlanInvoice(ref, reference) {

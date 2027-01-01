@@ -15,7 +15,7 @@
 
 import { EMAIL } from './accounts.js';
 import { normalizeNumber } from './phone.js';
-import { PLAN_PRICES, TRIAL_DAYS, GRACE_DAYS, COMMISSION, CONFIRM_WINDOW_DAYS } from './plans.js';
+import { TRIAL_DAYS, GRACE_DAYS, CONFIRM_WINDOW_DAYS, commissionOf, isOnSale, planIncludes, planOf, planPrice, plansOnSale } from './plans.js';
 
 export const MAX_IMAGES = 4;
 export const MAX_TITLE = 120;
@@ -139,9 +139,6 @@ export const MAX_BUSINESS_NAME = 60;
 // a store always names the text its owner actually said YES to.
 export const DISCLAIMER_VERSION = 'terms-v3';
 
-// Commission per plan: see lib/plans.js.
-export { COMMISSION };
-
 const STORE_TYPES = [
   { value: 'consignment', words: ['1', 'thrift', 'thrift store', 'consignment', 'middleman'] },
   { value: 'brand', words: ['2', 'brand', 'brand store', 'my own', 'own'] },
@@ -155,12 +152,6 @@ export const CATEGORIES = [
   { value: 'gadgets', label: 'Phones & gadgets' },
   { value: 'home', label: 'Home & furniture' },
   { value: 'other', label: 'Something else' },
-];
-
-const PLANS = [
-  { value: 'starter', words: ['1', 'starter'] },
-  { value: 'growth', words: ['2', 'growth'] },
-  { value: 'business', words: ['3', 'business'] },
 ];
 
 // A bare greeting in answer to "what is your business called?" is somebody
@@ -180,7 +171,11 @@ export function parseStoreType(text) {
 }
 
 export function parsePlan(text) {
-  return pick(PLANS, text);
+  // The number it has in askPlan(), or its name.
+  return pick(
+    plansOnSale().map((p, i) => ({ value: p.id, words: [String(i + 1), p.id, p.name.toLowerCase()] })),
+    text
+  );
 }
 
 export function parseCategory(text) {
@@ -195,6 +190,36 @@ export function parseCategory(text) {
 export function categoryLabel(value) {
   return CATEGORIES.find((c) => c.value === value)?.label ?? value;
 }
+
+// "1, 2 or 3"
+function either(items) {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1)}`;
+}
+
+// The plans on sale, as they are now.
+function askPlan() {
+  const sold = plansOnSale();
+  let explained = false;
+  const lines = sold.map((p, i) => {
+    const held = planIncludes(p.id, 'escrow');
+    const soon = p.coming_soon ? ` (${p.coming_soon} coming soon)` : '';
+    const rate = p.commission_negotiable ? 'Commission agreed with you.' : `${Number(p.commission_pct)}% per sale`;
+    let terms = p.commission_negotiable ? rate : `${rate}.`;
+    if (!held) {
+      terms = `${rate.replace(/\.$/, '')}, paid out the same day. Because you're paid straight away, a buyer with a problem sorts it out with you.`;
+    } else if (!explained) {
+      explained = true;
+      terms += ` Each payment is held until the buyer confirms it arrived, or ${CONFIRM_WINDOW_DAYS} days pass, and can be refunded to them until then.`;
+    }
+    return `${i + 1} *${p.name}* — ${formatNaira(planPrice(p.id))}/month. ${p.summary.replace(/\.$/, '')}${soon}. ${terms}`;
+  });
+  return (
+    `Pick a plan:\n\n${lines.join('\n\n')}\n\n` +
+    `Your first ${TRIAL_DAYS} days are free, and you can change plan later. Reply ${either(sold.map((_, i) => i + 1))}.`
+  );
+}
+
+const badPlan = () => `Reply ${either(plansOnSale().map((p, i) => `${i + 1} for ${p.name}`))}.`;
 
 const SIGNUP = {
   welcome:
@@ -218,13 +243,6 @@ const SIGNUP = {
     CATEGORIES.map((c, i) => `${i + 1} ${c.label}`).join('\n') +
     '\n\nReply with the number.',
   badCategory: `Reply with a number from 1 to ${CATEGORIES.length}.`,
-  askPlan:
-    'Pick a plan:\n\n' +
-    `1 *Starter* — ${formatNaira(PLAN_PRICES.starter)}/month. Listings shared to your WhatsApp Status and your own store page. ${COMMISSION.starter}% per sale, paid out the same day. Because you're paid straight away, a buyer with a problem sorts it out with you.\n\n` +
-    `2 *Growth* — ${formatNaira(PLAN_PRICES.growth)}/month. Adds buyer protection, your buyer list and dispute handling (Instagram & Facebook posting coming soon). ${COMMISSION.growth}% per sale. Each payment is held until the buyer confirms it arrived, or ${CONFIRM_WINDOW_DAYS} days pass, and can be refunded to them until then.\n\n` +
-    `3 *Business* — ${formatNaira(PLAN_PRICES.business)}/month. Adds sales analytics, staff logins and priority support (TikTok posting coming soon). Commission agreed with you.\n\n` +
-    `Your first ${TRIAL_DAYS} days are free, and you can change plan later. Reply 1, 2 or 3.`,
-  badPlan: 'Reply 1 for Starter, 2 for Growth or 3 for Business.',
   askEmail: 'What email should your dashboard login use?',
   badEmail: "That doesn't look like an email address. Try again, e.g. ada@example.com",
   declined:
@@ -236,19 +254,21 @@ const SIGNUP = {
 // The commission disclaimer, version DISCLAIMER_VERSION. A draft for the
 // operator to review; change DISCLAIMER_VERSION with the wording.
 export function termsMessage(tier) {
-  const pct = COMMISSION[tier] ?? COMMISSION.starter;
+  const pct = commissionOf(tier);
+  // Without buyer protection the store is paid at once.
+  const paidAtOnce = !planIncludes(tier, 'escrow');
   const payout =
-    tier === 'starter'
+    paidAtOnce
       ? "You're paid the same day the buyer pays."
       : "The buyer's payment is held until they confirm they've received the item, then released to you.";
   // What a buyer can get back, and until when (lib/refunds.js). Starter is
   // paid at once, so there is nothing held to refund from for long.
   const refunds =
-    tier === 'starter'
+    paidAtOnce
       ? "Refunds: you're paid the same day, so Vendwyze can only refund a buyer before your payout has gone. After that, a complaint is between you and the buyer."
       : `Refunds: a buyer's payment is held until they confirm it arrived, or for ${CONFIRM_WINDOW_DAYS} days. Until then it can be refunded to them, less Paystack's fee. After that, a complaint is between you and the buyer.`;
   const rate =
-    tier === 'business'
+    planOf(tier)?.commission_negotiable
       ? `A ${pct}% commission applies to every sale paid through Vendwyze until we agree a different rate with you.`
       : `Every sale paid through Vendwyze has a ${pct}% commission deducted before you're paid.`;
 
@@ -259,7 +279,7 @@ export function termsMessage(tier) {
     `• ${refunds}\n` +
     "• If a buyer pays for an item that has already sold, Vendwyze refunds them in full and you're not charged.\n" +
     '• Buyers always pay through Vendwyze. Taking payment directly from a buyer for an item listed here is not allowed, and can get the store suspended.\n' +
-    `• Your plan is free for ${TRIAL_DAYS} days after your store is approved, then ${formatNaira(PLAN_PRICES[tier] ?? PLAN_PRICES.starter)} a month, paid in advance. If it isn't paid within ${GRACE_DAYS} days of the due date, your store is paused until it is.\n\n` +
+    `• Your plan is free for ${TRIAL_DAYS} days after your store is approved, then ${formatNaira(planPrice(tier))} a month, paid in advance. If it isn't paid within ${GRACE_DAYS} days of the due date, your store is paused until it is.\n\n` +
     'Reply *YES* to accept, or *CANCEL*.'
   );
 }
@@ -317,9 +337,9 @@ function questionFor(signup) {
     case 'category':
       return SIGNUP.askCategory;
     case 'plan':
-      return SIGNUP.askPlan;
+      return askPlan();
     case 'terms':
-      return termsMessage(signup.tier);
+      return isOnSale(signup.tier) ? termsMessage(signup.tier) : askPlan();
     default:
       return 'Reply with your *business name*.';
   }
@@ -353,6 +373,10 @@ export function signupStep(signup, message, ctx = {}) {
   // answer. Link the account and carry on where the sign-up was.
   if (live && ctx.webEmail) {
     const email = ctx.webEmail;
+    // The plan they chose was taken off sale since.
+    if (['email', 'terms'].includes(live.state) && !isOnSale(live.tier)) {
+      return ask('plan', `${linkedNote(email)}\n\n${askPlan()}`, { email });
+    }
     if (live.state === 'email') return ask('terms', `${linkedNote(email)}\n\n${termsMessage(live.tier)}`, { email });
     return ask(live.state, `${linkedNote(email)}\n\n${questionFor(live)}`, { email });
   }
@@ -375,24 +399,27 @@ export function signupStep(signup, message, ctx = {}) {
     case 'category': {
       const category = parseCategory(text);
       if (!category) return ask('category', SIGNUP.badCategory);
-      return ask('plan', SIGNUP.askPlan, { category });
+      return ask('plan', askPlan(), { category });
     }
 
     case 'plan': {
       const tier = parsePlan(text);
-      if (!tier) return ask('plan', SIGNUP.badPlan);
+      if (!tier) return ask('plan', badPlan());
       // Linked to a web account already: its email is the login.
       if (live.email) return ask('terms', termsMessage(tier), { tier });
       return ask('email', SIGNUP.askEmail, { tier });
     }
 
     case 'email': {
+      if (!isOnSale(live.tier)) return ask('plan', askPlan());
       const email = text.toLowerCase();
       if (!EMAIL.test(email)) return ask('email', SIGNUP.badEmail);
       return ask('terms', termsMessage(live.tier), { email });
     }
 
     case 'terms': {
+      // The plan they chose was taken off sale since: its terms can't be agreed.
+      if (!isOnSale(live.tier)) return ask('plan', askPlan());
       if (AGREE.test(text)) {
         return {
           state: 'pending',
@@ -404,7 +431,7 @@ export function signupStep(signup, message, ctx = {}) {
             email: live.email,
             storeType: live.store_type,
             category: live.category,
-            tier: live.tier ?? 'starter',
+            tier: live.tier,
           },
         };
       }
@@ -490,7 +517,7 @@ export function shareCaption(product, { origin } = {}) {
   const link = origin ? `${origin}/p/${product.public_code}` : `/p/${product.public_code}`;
   return [
     product.title,
-    `${formatNaira(product.price)} · ${conditionLabel(product.condition)}`,
+    [formatNaira(product.price), conditionLabel(product.condition)].filter(Boolean).join(' · '),
     product.description ? `\n${String(product.description).trim()}\n` : null,
     `Order here 👉 ${link}`,
   ]

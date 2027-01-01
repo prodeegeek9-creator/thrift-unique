@@ -61,9 +61,8 @@ export default function PlanPay() {
 
   if (!invoice && !error) return <LogoLoader fullScreen label="Loading" />;
 
-  const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : '');
-  const plan = cap(invoice?.tier);
-  const fromPlan = cap(invoice?.from_tier);
+  const plan = invoice?.plan;
+  const fromPlan = invoice?.from_plan;
   const upgrade = invoice?.kind === 'upgrade';
 
   return (

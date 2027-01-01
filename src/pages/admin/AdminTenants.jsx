@@ -4,12 +4,11 @@ import { useQuery } from '@tanstack/react-query';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import StatusPill from '../../components/ui/StatusPill.jsx';
 import { LoadingRows } from '../../components/ui/EmptyState.jsx';
-import { fetchTenants } from '../../lib/admin.js';
+import { fetchPlans, fetchTenants } from '../../lib/admin.js';
 import { formatNaira } from '../../lib/money.js';
 import { dateOnly } from '../../lib/time.js';
 
 const TIER_TONE = {
-  starter: 'bg-surface-2 text-muted',
   growth: 'bg-tier-growth-lt text-tier-growth',
   business: 'bg-tier-business-lt text-tier-business',
 };
@@ -34,6 +33,7 @@ export default function AdminTenants() {
     queryKey: ['admin', 'tenants'],
     queryFn: fetchTenants,
   });
+  const { data: catalog } = useQuery({ queryKey: ['admin', 'plans'], queryFn: fetchPlans });
   // ?filter=whatsapp, from the Overview's "Needs attention" rows.
   const [params] = useSearchParams();
   const [filter, setFilter] = useState(() =>
@@ -85,9 +85,11 @@ export default function AdminTenants() {
             aria-label="Plan"
           >
             <option value="all">All plans</option>
-            <option value="starter">Starter</option>
-            <option value="growth">Growth</option>
-            <option value="business">Business</option>
+            {(catalog?.plans ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
           </select>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -144,8 +146,8 @@ export default function AdminTenants() {
                       <span className="block text-[11px] text-muted">/{t.slug}</span>
                     </td>
                     <td className="px-4 py-3">
-                      <span className={`rounded-pill px-2 py-0.5 text-[11px] font-medium capitalize ${TIER_TONE[t.tier] ?? ''}`}>
-                        {t.tier}
+                      <span className={`rounded-pill px-2 py-0.5 text-[11px] font-medium ${TIER_TONE[t.tier] ?? 'bg-surface-2 text-muted'}`}>
+                        {catalog?.plans.find((p) => p.id === t.tier)?.name ?? t.tier}
                       </span>
                     </td>
                     <td className="px-4 py-3">

@@ -1,6 +1,7 @@
 import { supabase } from './supabase.js';
 
-// The buyers who have paid this store. Growth+ — see FLAG_MIN_TIER.
+// The buyers who have paid this store. Which plans have it is set in
+// the console, under Plans.
 //
 // Reads buyer_summary, the view that does the counting in Postgres rather than
 // pulling every order into the browser to group it. The view is

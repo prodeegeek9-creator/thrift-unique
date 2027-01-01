@@ -3,12 +3,15 @@ import { useQuery } from '@tanstack/react-query';
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import StatTile from '../../components/ui/StatTile.jsx';
 import Icon from '../../components/ui/Icon.jsx';
-import { fetchOverview } from '../../lib/admin.js';
+import { fetchOverview, fetchPlans } from '../../lib/admin.js';
 import { formatNaira } from '../../lib/money.js';
 import { dateTime } from '../../lib/time.js';
 
 export default function AdminOverview() {
   const { data, isLoading } = useQuery({ queryKey: ['admin', 'overview'], queryFn: fetchOverview });
+  const { data: catalog } = useQuery({ queryKey: ['admin', 'plans'], queryFn: fetchPlans });
+  // The ones for sale, and any other that still has stores.
+  const plans = (catalog?.plans ?? []).filter((p) => p.on_sale || data?.tenants?.byTier?.[p.id]);
 
   return (
     <>
@@ -88,9 +91,9 @@ export default function AdminOverview() {
         <section className="card p-4">
           <h2 className="text-sm font-semibold text-ink">Stores by plan</h2>
           <dl className="mt-3 space-y-2">
-            {['starter', 'growth', 'business'].map((tier) => (
+            {plans.map(({ id: tier, name }) => (
               <div key={tier} className="flex items-center justify-between text-sm">
-                <dt className="capitalize text-text">{tier}</dt>
+                <dt className="text-text">{name}</dt>
                 <dd className="font-medium tabular-nums text-ink">
                   {data?.tenants?.byTier?.[tier] ?? 0}
                 </dd>

@@ -18,7 +18,8 @@ const LIST_COLUMNS =
 
 // The editor needs the negotiation settings and the body copy as well.
 const DETAIL_COLUMNS =
-  LIST_COLUMNS + ', description, category, allow_negotiation, min_discount_pct, updated_at';
+  LIST_COLUMNS + ', description, category, allow_negotiation, min_discount_pct, updated_at, ' +
+  'template_id, attributes';
 
 // The filter chips are All / Active / Sold, so 'draft' and 'archived' are
 // reachable only by asking for them by name. A draft is a listing the bot
@@ -114,67 +115,53 @@ export async function fetchChannelPosts(tenantId, productIds) {
   return byProduct;
 }
 
-// Manual listing creation — the "Or add manually" path, which is the fallback
-// behind "Open WhatsApp" rather than the main route in.
-//
-// public_code is absent on purpose: the database generates it (see migration
-// 0007), so the bot, this form and any future import cannot disagree about the
-// alphabet or race each other for the same code.
-export async function createListing(tenantId, fields) {
-  const { data, error } = await supabase
-    .from('products')
-    .insert({
-      tenant_id: tenantId,
-      title: fields.title,
-      description: fields.description || null,
-      category: fields.category || null,
-      condition: fields.condition ?? 'good',
-      price: fields.price,
-      images: fields.images ?? [],
-      quantity_available: fields.quantity ?? 1,
-      allow_negotiation: Boolean(fields.allowNegotiation),
-      min_discount_pct: fields.allowNegotiation ? fields.minDiscountPct ?? null : null,
-      // A manual listing goes live immediately. There is no approval queue:
-      // the seller pays for the account and the catalogue is theirs.
-      status: fields.status ?? 'active',
-    })
-    .select(DETAIL_COLUMNS)
-    .single();
-
+// The kinds of listing to choose from, each with the fields it asks for.
+export async function fetchTemplates() {
+  const { data: templates, error } = await supabase
+    .from('listing_templates')
+    .select('id, name, uses_condition, title_example, active, version')
+    .order('sort_order');
   if (error) throw error;
-  return data;
+
+  const { data: versions, error: failed } = await supabase
+    .from('listing_template_versions')
+    .select('template_id, version, fields')
+    .in('template_id', templates.map((t) => t.id));
+  if (failed) throw failed;
+
+  return templates.map((t) => ({
+    ...t,
+    fields: versions.find((v) => v.template_id === t.id && v.version === t.version)?.fields ?? [],
+  }));
 }
 
-export async function updateListing(tenantId, id, patch) {
+// The kind of thing this store listed last, which is nearly always the kind it
+// is about to list.
+export async function fetchLastTemplate(tenantId) {
   const { data, error } = await supabase
     .from('products')
-    .update(patch)
+    .select('template_id')
     .eq('tenant_id', tenantId)
-    .eq('id', id)
-    .select(DETAIL_COLUMNS)
-    .single();
-
+    .not('template_id', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1);
   if (error) throw error;
-  return data;
+  return data?.[0]?.template_id ?? null;
 }
 
-// Marking an item sold by hand, for a sale that happened outside the platform.
-// sold_at is stamped here rather than by a trigger because a seller correcting
-// a mistake should not have the timestamp silently rewritten under them.
-export async function markSold(tenantId, id) {
-  return updateListing(tenantId, id, {
-    status: 'sold',
-    sold_at: new Date().toISOString(),
-    quantity_available: 0,
-  });
-}
+// Adding a listing, or changing one (with an id). Through the Worker, which
+// checks it against its template and writes the activity log with it
+// (worker/routes/listings.js).
+export const saveListing = (tenantId, listing) =>
+  callWorker('/api/listings/save', { body: { tenant: tenantId, ...listing } });
 
-// Archive rather than delete. An order references its product with
-// ON DELETE RESTRICT, so a sold item cannot be removed anyway — and an order
-// history that cannot say what was bought is not a history.
-export async function archiveListing(tenantId, id) {
-  return updateListing(tenantId, id, { status: 'archived' });
-}
+// Sold somewhere else: all of it.
+export const markSold = (tenantId, id) =>
+  callWorker('/api/listings/state', { body: { tenant: tenantId, id, state: 'sold' } });
+
+// Archived rather than deleted: an order keeps its item.
+export const archiveListing = (tenantId, id) =>
+  callWorker('/api/listings/state', { body: { tenant: tenantId, id, state: 'archived' } });
 
 // Posting a live listing to the store's WhatsApp Status. The bot does this by
 // itself for items listed over WhatsApp; this is for items added here, or to

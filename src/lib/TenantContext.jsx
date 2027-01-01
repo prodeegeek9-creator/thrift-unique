@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabase.js';
 import { useAuth } from './AuthContext.jsx';
-import { hasFeature } from './features.js';
+import { hasFeature, knowsPlan, loadCatalog, planName } from './features.js';
+import { fetchEntitlements } from './billing.js';
 
 // Which business the signed-in person is currently acting as.
 //
@@ -49,6 +50,7 @@ export function TenantProvider({ children }) {
 
     let active = true;
     (async () => {
+      const catalog = loadCatalog();
       // Deliberately not select('*') on tenants. The row also carries the WAHA
       // session name, the Paystack subaccount and the commission rate the
       // platform negotiated — none of which belong in a bundle, and two of
@@ -73,9 +75,8 @@ export function TenantProvider({ children }) {
         return;
       }
 
-      // Flags are rows, not a derived property of the tier — the platform
-      // console can switch one on for a single tenant without moving them up a
-      // plan. Fetched alongside so hasFeature() has both to work with.
+      // Flags are rows, not a derived property of the plan: an add-on, or the
+      // platform console, can switch one on for a single store.
       const ids = (data ?? []).map((m) => m.tenant.id);
       const { data: flags } = ids.length
         ? await supabase
@@ -83,6 +84,19 @@ export function TenantProvider({ children }) {
             .select('tenant_id, flag, enabled')
             .in('tenant_id', ids)
         : { data: [] };
+
+      await catalog;
+      // The name of a plan that isn't in the price list any more.
+      const named = {};
+      await Promise.all(
+        (data ?? [])
+          .filter((m) => !knowsPlan(m.tenant.tier))
+          .map((m) =>
+            fetchEntitlements(m.tenant.id)
+              .then((e) => (named[m.tenant.id] = e.plan?.name))
+              .catch(() => null)
+          )
+      );
 
       if (!active) return;
 
@@ -95,6 +109,7 @@ export function TenantProvider({ children }) {
         (data ?? []).map((m) => ({
           ...m.tenant,
           role: m.role,
+          plan_name: named[m.tenant.id] ?? planName(m.tenant.tier),
           features: byTenant[m.tenant.id] ?? {},
         }))
       );

@@ -186,8 +186,12 @@ export default function Listings() {
                   {formatNaira(item.price)}
                 </p>
                 <p className="mt-0.5 text-xs text-muted">
-                  {CONDITION[item.condition] ?? item.condition}
-                  {item.status === 'active' && item.quantity_available > 1 ? ` · ${item.quantity_available} in stock` : ''}
+                  {[
+                    CONDITION[item.condition] ?? item.condition,
+                    item.status === 'active' && item.quantity_available > 1 ? `${item.quantity_available} in stock` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </p>
 
                 <div className="mt-2 flex items-center justify-between gap-2">

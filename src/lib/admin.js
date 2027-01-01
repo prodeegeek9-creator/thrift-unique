@@ -67,6 +67,7 @@ const query = (params) => {
 export const fetchAiLog = ({ tenant, before } = {}) => call(`/ai${query({ tenant, before })}`);
 export const fetchBotLog = ({ tenant, chat, before } = {}) => call(`/bot${query({ tenant, chat, before })}`);
 
+// enabled: true or false for this store only, null for whatever its plan says.
 export const setFlag = (tenantId, flag, enabled) =>
   call(`/tenants/${tenantId}/flags`, { method: 'POST', body: { flag, enabled } });
 
@@ -87,9 +88,17 @@ export const recordPlanPayment = (tenantId, note) =>
 export const setDetails = (tenantId, details) =>
   call(`/tenants/${tenantId}/details`, { method: 'POST', body: details });
 
-// Each plan's standard commission, to prefill the plan editor. The sign-up
-// terms quote these (COMMISSION in worker/lib/bot.js); keep them in step.
-export const DEFAULT_COMMISSION = { starter: 8, growth: 7, business: 7 };
+// What the platform sells, how listings are shaped, and what didn't go through
+// (worker/routes/adminCore.js).
+export const fetchPlans = () => call('/plans');
+export const savePlan = (plan) => call('/plans', { method: 'POST', body: plan });
+export const saveAddon = (addon) => call('/addons', { method: 'POST', body: addon });
+export const setStoreAddon = (tenantId, body) => call(`/tenants/${tenantId}/addon`, { method: 'POST', body });
+export const setStoreLimit = (tenantId, body) => call(`/tenants/${tenantId}/limit`, { method: 'POST', body });
+export const fetchTemplates = () => call('/templates');
+export const saveTemplate = (template) => call('/templates', { method: 'POST', body: template });
+export const fetchJobs = () => call('/jobs');
+export const retryJob = (id) => call(`/jobs/${id}/retry`, { method: 'POST', body: {} });
 
 // The admin team. Adding somebody new returns a one-time sign-in link to pass
 // on to them; somebody who already has an account just signs in.
@@ -136,6 +145,15 @@ export const AUDIT_LABELS = {
   'tenant.status': 'Changed a store’s status',
   'tenant.approve': 'Approved a new store',
   'tenant.plan': 'Changed a store’s plan or commission',
+  'tenant.addon': 'Changed a store’s add-ons',
+  'tenant.limit': 'Changed a store’s limit',
+  'plan.create': 'Made a new plan',
+  'plan.update': 'Changed a plan',
+  'addon.create': 'Made a new add-on',
+  'addon.update': 'Changed an add-on',
+  'template.create': 'Made a new listing template',
+  'template.update': 'Changed a listing template',
+  'job.retry': 'Retried a background job',
   'tenant.details': 'Edited a store’s details',
   'payouts.pause': 'Paused a store’s payouts',
   'payouts.resume': 'Resumed a store’s payouts',

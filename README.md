@@ -653,18 +653,17 @@ offers and payouts stop at manager.
 
 ## Feature flags, and why locked things stay visible
 
-`FLAG_MIN_TIER` in `src/lib/features.js` is the source of truth for four
-things: whether a nav item renders locked, which badge it carries, whether a
-route shows its page or an upsell, and — in the Worker's own copy — whether the
-server will actually do the thing. **Only the fourth is security.** Keep the
-two copies in step, and never let the UI promise a capability the Worker has
-not been taught to grant. `seed_tenant_features()` in `0001` is the third copy;
-it decides what a tenant is given at provisioning.
+Which plan includes what is data: `plans` and `plan_features`, edited in the
+console under Plans. `tenant_features` is what a store actually has, and it
+decides whether a nav item renders locked, whether a route shows its page or an
+upsell, and, in the Worker, whether the server will do the thing. **Only the
+last is security.** Never let the UI promise a capability the Worker has not
+been taught to grant.
 
-Flags are stored as rows (`tenant_features`), not derived from the tier. The
-platform console needs to switch a Business feature on for a Growth customer
-mid-negotiation, or off after a chargeback, without moving anybody between
-plans.
+Each `tenant_features` row says where it came from: `plan`, `addon` or
+`override`. Changing a store's plan, or a plan's features, rewrites the first
+kind through a trigger. An override is a decision somebody made in the console
+for that one store. It survives a plan change until it is handed back.
 
 `RequireFeature` **does not redirect.** This is the one real departure from the
 guards it is modelled on. A locked feature is something the seller could buy,
@@ -673,6 +672,39 @@ unlocks. Hiding locked items would remove the only place most Starter sellers
 will ever learn the higher tiers exist. The copy in `FeatureUpsell.jsx` is
 worth arguing about — it is the entire pitch, and "Upgrade to unlock" is not a
 pitch.
+
+## Plans, limits, templates and jobs
+
+Migration `0056` holds the core the other features sit on. None of it needs a
+deploy to change.
+
+- **Plans and add-ons** are rows, edited in the console. Connect and Storefront
+  exist, off sale and with no price. `shared/planCatalog.js` is only the
+  fallback for when the database can't be read.
+- **Limits** hang off a plan, an add-on or one store. No row means no limit,
+  and no plan is seeded with one. Listings and team members are refused by
+  triggers, so no route can go round them. Putting a sold item back is never
+  refused. AI meters have a `consume_usage()` function but nothing calls it yet,
+  and the console says "not counted yet" beside them.
+- **Templates** (General item, Pets, Cars, Real estate) are lists of fields.
+  Saving one writes a new version, and a listing keeps the version it was made
+  with. Fields are JSON in the version, checked by `shared/templates.js` in the
+  browser and the Worker. A field hidden from buyers never leaves through
+  `public_product`.
+- **Jobs** are rows in `jobs`, run straight after the request and retried by the
+  minute cron. A listing added in the dashboard is posted to Status this way.
+  Failures show in the console under Jobs.
+- **The activity page** reads `store_audit_log`, which triggers write.
+
+Two migrations, either side of a deploy:
+
+1. Apply `0056` **before** the Worker that uses it. The old Worker runs on it.
+2. Apply `0057` **after** that deploy. It stops browsers writing to `products`
+   directly, which the old dashboard still does.
+
+The Terms, Refunds and About pages and the refund note on the homepage name
+Starter, Growth and Business in prose. Moving buyer protection between plans in
+the console makes them wrong, so change them with it.
 
 ## Money is in naira
 

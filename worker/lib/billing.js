@@ -1,4 +1,4 @@
-import { PLAN_PRICES, TRIAL_DAYS, GRACE_DAYS, TIERS } from './plans.js';
+import { TRIAL_DAYS, GRACE_DAYS, feeOn, planName, planPrice, tierRank } from './plans.js';
 import { COLUMNS } from './columns.js';
 import { applyTier } from './planChange.js';
 import { db } from './supabase.js';
@@ -15,22 +15,17 @@ import { chatId } from './waha.js';
 // day, the store is past due; unpaid GRACE_DAYS later, it is paused until it
 // pays. The hourly cron runs billingSweep(); each reminder goes once.
 //
-// Prices are kept in step with the sign-up bot (lib/bot.js), the homepage
-// (src/pages/public/Home.jsx) and the Billing page (src/lib/billing.js).
+// Prices come from the plans edited in the admin console (lib/plans.js).
 
-
-export { PLAN_PRICES, TRIAL_DAYS, GRACE_DAYS };
+export { TRIAL_DAYS, GRACE_DAYS };
 export const REMIND_BEFORE_DAYS = 3;
 
 const DAY = 86_400_000;
 const REF_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
 
-// What this store pays a month: its agreed price if it has one, else its
-// plan's. Zero means it pays nothing and is never invoiced.
-export function priceFor(tenant) {
-  if (tenant?.plan_price != null) return Number(tenant.plan_price);
-  return PLAN_PRICES[tenant?.tier] ?? PLAN_PRICES.starter;
-}
+// What this store pays a month. Zero means it pays nothing and is never
+// invoiced.
+export const priceFor = (tenant) => feeOn(tenant, tenant?.tier);
 
 export function addMonth(date) {
   const d = new Date(date);
@@ -51,7 +46,7 @@ export function payPageUrl(cfg, invoice) {
 }
 
 const TENANT_FIELDS =
-  'id,slug,name,tier,status,whatsapp_number,billing_status,paid_until,plan_price,auto_renew,next_tier,next_tier_at';
+  'id,slug,name,tier,status,whatsapp_number,billing_status,paid_until,plan_price,addons_fee,auto_renew,next_tier,next_tier_at';
 
 // On approval: the free period starts. Only once, so re-approving a store
 // that was suspended does not hand it another trial.
@@ -92,7 +87,7 @@ export async function ensureInvoice(cfg, tenant, { now = new Date(), force = fal
     tenant_id: tenant.id,
     kind: 'period',
     tier,
-    amount: lower && tenant.plan_price == null ? PLAN_PRICES[tier] : price,
+    amount: lower ? feeOn(tenant, tier) : price,
     period_start: start.toISOString(),
     period_end: addMonth(start).toISOString(),
     status: 'open',
@@ -120,13 +115,13 @@ export async function settleInvoice(cfg, invoice, { via, authorization = null, e
   if (invoice.kind === 'upgrade') {
     const tenant = await db(cfg).one('tenants', `id=eq.${invoice.tenant_id}&select=${TENANT_FIELDS}`);
     // Never a step down: a store that has since reached a higher plan keeps it.
-    if (tenant && TIERS.indexOf(invoice.tier) <= TIERS.indexOf(tenant.tier)) return { settled: true, upgraded: null };
+    if (tenant && tierRank(invoice.tier) <= tierRank(tenant.tier)) return { settled: true, upgraded: null };
     await applyTier(cfg, invoice.tenant_id, invoice.tier);
     if (say && tenant) {
       await say(
         tenant,
-        `🚀 You're on *${cap(invoice.tier)}* now. Thanks for your payment of ${formatNaira(invoice.amount)}.\n\n` +
-          `From your next renewal the plan is ${formatNaira(PLAN_PRICES[invoice.tier])} a month.`
+        `🚀 You're on *${planName(invoice.tier)}* now. Thanks for your payment of ${formatNaira(invoice.amount)}.\n\n` +
+          `From your next renewal the plan is ${formatNaira(planPrice(invoice.tier) + Number(tenant.addons_fee ?? 0))} a month.`
       ).catch(() => {});
     }
     return { settled: true, upgraded: invoice.tier };
@@ -168,7 +163,7 @@ export async function settleInvoice(cfg, invoice, { via, authorization = null, e
     const until = new Date(paidUntil).toLocaleDateString('en-NG', { day: 'numeric', month: 'long' });
     await say(
       tenant,
-      `✅ Plan paid: ${formatNaira(invoice.amount)} for *${cap(invoice.tier)}*, covered until ${until}.` +
+      `✅ Plan paid: ${formatNaira(invoice.amount)} for *${planName(invoice.tier)}*, covered until ${until}.` +
         (wasPaused ? '\n\nYour store is live again. 🎉' : '') +
         (patch.auto_renew ? '\n\nIt will renew automatically with this card. Turn that off any time under Billing.' : '')
     ).catch(() => {});
@@ -240,9 +235,9 @@ export async function billingSweep(cfg, { now = new Date(), say = null } = {}) {
         console.error('billing sweep: downgrade failed on', tenant.slug, err?.message ?? err);
       }
     }
-    if (!priceFor(tenant)) continue;
-    out.checked += 1;
     try {
+      if (!priceFor(tenant)) continue;
+      out.checked += 1;
       const invoice = await ensureInvoice(cfg, tenant, { now });
       if (!invoice) continue;
 
@@ -282,7 +277,7 @@ export async function billingSweep(cfg, { now = new Date(), say = null } = {}) {
 
 export function reminderMessage(cfg, tenant, invoice, stage) {
   const amount = formatNaira(invoice.amount);
-  const plan = cap(invoice.tier);
+  const plan = planName(invoice.tier);
   const link = payPageUrl(cfg, invoice);
   const when = new Date(tenant.paid_until).toLocaleDateString('en-NG', { day: 'numeric', month: 'long' });
   const trial = tenant.billing_status === 'trial';
@@ -318,8 +313,4 @@ export function pausedMessage(cfg, tenant, invoice) {
 // Who to send billing messages to: the owner, on the platform number.
 export function ownerChat(tenant) {
   return chatId(tenant?.whatsapp_number);
-}
-
-function cap(s) {
-  return s ? s[0].toUpperCase() + s.slice(1) : s;
 }

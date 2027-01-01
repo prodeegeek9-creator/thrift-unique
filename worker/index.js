@@ -28,6 +28,10 @@ import { handleTeam } from './routes/team.js';
 import { handleSignup } from './routes/signup.js';
 import { handleSubmissions } from './routes/submissions.js';
 import { handleListings } from './routes/listings.js';
+import { publicPlans, storeEntitlements } from './routes/plans.js';
+import { config } from './lib/env.js';
+import { loadPlans } from './lib/plans.js';
+import { runJobs, forgetOldJobs } from './lib/jobs.js';
 import { handleCheckout } from './routes/checkout.js';
 import { handleOrders } from './routes/orders.js';
 
@@ -42,7 +46,8 @@ export default {
 
     try {
       if (path.startsWith('/api/')) {
-        return await api(request, env, path);
+        await readPlans(env);
+        return await api(request, env, path, ctx);
       }
 
       // The homepage, indexable and with a proper preview.
@@ -82,6 +87,8 @@ export default {
   // trigger, held funds never release on their own and every order waits on a
   // buyer who may never come back.
   async scheduled(event, env, ctx) {
+    await readPlans(env);
+
     // Every minute, and nothing else: items whose photos have all passed go
     // to their store (routes/photoReview.js). Must match wrangler.jsonc.
     if (event.cron === EVERY_MINUTE) {
@@ -89,6 +96,12 @@ export default {
         finalizeDrafts(env).then((r) => {
           if (r && (r.filed || r.failed || r.expired)) console.log(`draft filing: ${JSON.stringify(r)}`);
         })
+      );
+      // Queued work: first tries the request didn't get to, and retries (lib/jobs.js).
+      ctx.waitUntil(
+        runJobs(env)
+          .then((r) => (r.done || r.retried || r.failed) && console.log(`jobs: ${JSON.stringify(r)}`))
+          .catch((err) => console.error('jobs:', err?.message ?? err))
       );
       // People waiting to be invited to list a pet (routes/petInvites.js).
       ctx.waitUntil(
@@ -133,6 +146,7 @@ export default {
       return;
     }
 
+    ctx.waitUntil(forgetOldJobs(env).catch((err) => console.error('old jobs:', err?.message ?? err)));
     ctx.waitUntil(
       releaseExpiredHolds(env)
         .then((r) => console.log(`escrow sweep: checked ${r.checked}, released ${r.released}`))
@@ -153,7 +167,14 @@ export default {
   },
 };
 
-async function api(request, env, path) {
+// The plans and prices everything else asks for (lib/plans.js). A Worker with
+// no database configured answers for itself further on.
+async function readPlans(env) {
+  const cfg = config(env);
+  if (cfg.supabaseUrl && cfg.serviceKey) await loadPlans(cfg);
+}
+
+async function api(request, env, path, ctx) {
   const method = request.method;
 
   if (method === 'OPTIONS') return new Response(null, { status: 204 });
@@ -225,10 +246,14 @@ async function api(request, env, path) {
     return handleOrders(request, env, path);
   }
 
-  // Posting a listing to the store's WhatsApp Status from the dashboard.
+  // Saving a listing, and posting it to the store's WhatsApp Status.
   if (path.startsWith('/api/listings')) {
-    return handleListings(request, env, path);
+    return handleListings(request, env, path, ctx);
   }
+
+  // What is for sale, and what one store can use.
+  if (path === '/api/plans' && method === 'GET') return publicPlans(env);
+  if (path === '/api/entitlements' && method === 'GET') return storeEntitlements(request, env);
 
   // Not built yet, and saying so is better than a 404 that reads like a typo.
   //

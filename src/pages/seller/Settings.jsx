@@ -123,8 +123,8 @@ export default function Settings() {
       </form>
 
       {/* Thrift stores only: a brand sells its own stock, nobody brings it
-          items. The AI photo check is Growth+ (migration 0042); a Starter
-          store keeps the plain intake and sees what it would get. */}
+          items. The AI photo check is a plan feature (migration 0042); a
+          store without it keeps the plain intake and sees what it would get. */}
       {tenant && tenant.store_type !== 'brand' ? (
         can('photo_review') ? (
           <PhotoRequirements tenant={tenant} isOwner={isOwner} />

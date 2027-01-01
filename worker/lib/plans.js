@@ -1,22 +1,19 @@
-// What each plan switches on, server side, for moving a store between plans.
+import { db } from './supabase.js';
+import { DEFAULT_CATALOG, isCatalog, planById, planForFeature as forFeature } from '../../shared/planCatalog.js';
+
+// The plans: prices, commission, features and limits.
 //
-// The same map as seed_tenant_features() in migration 0001 (which seeds a new
-// store and never overwrites) and FLAG_MIN_TIER in src/lib/features.js (which
-// decides what the dashboard draws). Keep all three in step.
+// They are rows, edited in the admin console (migration 0056), read here once
+// every CATALOG_TTL and kept for the whole isolate. They are the same for
+// every store, so nothing about one request leaks into another. loadPlans()
+// runs at the start of every request and cron (worker/index.js); everything
+// else asks the functions below, which never wait.
+//
+// Whether one store has a feature is not answered here: that is its
+// tenant_features row, which the database works out from its plan, its add-ons
+// and anything an admin set for it.
 
-export const TIERS = ['starter', 'growth', 'business'];
-
-// The monthly plan fee, in naira, and its terms. Quoted by the sign-up bot and
-// charged by lib/billing.js; the homepage and Billing page carry the same
-// numbers (src/pages/public/Home.jsx, src/lib/billing.js).
-export const PLAN_PRICES = { starter: 10000, growth: 25000, business: 75000 };
 export const TRIAL_DAYS = 14;
-
-// Commission per plan, from the pricing table: the top of each range, since
-// the operator can lower a rate but raising one after acceptance would be
-// charging for something nobody agreed to. Business is negotiable, so it
-// starts at Growth's rate until the operator agrees another.
-export const COMMISSION = { starter: 8, growth: 7, business: 7 };
 export const GRACE_DAYS = 7;
 
 // How long a buyer has to confirm receipt before an escrow hold releases on
@@ -24,37 +21,56 @@ export const GRACE_DAYS = 7;
 // terms can quote it without importing the order code.
 export const CONFIRM_WINDOW_DAYS = 7;
 
-export const FLAG_MIN_TIER = {
-  contacts: 'growth',
-  disputes: 'growth',
-  escrow: 'growth',
-  whatsapp_checkout: 'growth',
-  publish_instagram: 'growth',
-  publish_facebook: 'growth',
-  photo_review: 'growth',
-  analytics: 'business',
-  team: 'business',
-  publish_tiktok: 'business',
-  catalog_sync: 'business',
-  ai_match: 'business',
-  priority_support: 'business',
-};
+const CATALOG_TTL = 30_000;
 
-// Whether a plan includes a flag.
-export function planIncludes(tier, flag) {
-  const min = FLAG_MIN_TIER[flag];
-  if (!min) return false;
-  return TIERS.indexOf(tier) >= TIERS.indexOf(min);
+let catalog = DEFAULT_CATALOG;
+let readAt = 0;
+
+export async function loadPlans(cfg, { fresh = false, now = Date.now() } = {}) {
+  if (!fresh && now - readAt < CATALOG_TTL) return catalog;
+  readAt = now;
+  try {
+    const next = await db(cfg).rpc('plan_catalog', {});
+    if (isCatalog(next)) catalog = next;
+  } catch (err) {
+    // The last ones read still stand.
+    console.error('plans not read:', err?.message ?? err);
+  }
+  return catalog;
 }
 
-export const tierRank = (tier) => TIERS.indexOf(tier);
+// For tests.
+export function usePlans(next = DEFAULT_CATALOG) {
+  catalog = next;
+  readAt = Date.now();
+}
 
-// What the store gets on each plan, in the words the Billing page, the nudges
-// and WhatsApp use. Only what works today: Instagram, Facebook and TikTok
-// posting wait on Meta's and TikTok's reviews, so they are "coming soon".
-export const PLAN_PITCH = {
-  starter: ['WhatsApp listing bot', 'WhatsApp Status posting', 'Your own store page', 'Checkout and payment links'],
-  growth: ['Buyer protection (payment held until the buyer confirms)', 'Checkout inside WhatsApp: a cart and one payment link', 'Your buyer list', 'Dispute handling', 'AI photo checks on items people bring you', `${COMMISSION.growth}% commission instead of ${COMMISSION.starter}%`],
-  business: ['Sales analytics', 'Staff accounts', 'Priority support'],
-};
-export const COMING_SOON = { growth: 'Instagram and Facebook posting', business: 'TikTok posting and WooCommerce sync' };
+export const plans = () => catalog;
+export const planOf = (id) => planById(catalog, id);
+export const planName = (id) => planOf(id)?.name ?? (id ? id[0].toUpperCase() + id.slice(1) : id);
+export const plansOnSale = () => catalog.plans.filter((p) => p.on_sale);
+export const isOnSale = (id) => Boolean(planOf(id)?.on_sale);
+export const planIncludes = (id, flag) => Boolean(planOf(id)?.features.includes(flag));
+export const planForFeature = (flag) => forFeature(catalog, flag);
+export const commissionOf = (id) => Number(planOf(id)?.commission_pct ?? DEFAULT_CATALOG.plans[1].commission_pct);
+
+// Where a plan stands among the others: higher is bigger. -1 when unknown.
+export const tierRank = (id) => planOf(id)?.rank ?? -1;
+
+// A plan's monthly price. A store can't be on a plan without one unless it has
+// a price of its own, so reaching the throw means somebody would otherwise
+// have been charged a guess.
+export function planPrice(id) {
+  const price = planOf(id)?.price;
+  if (price == null) throw new Error(`no price for plan ${id}`);
+  return Number(price);
+}
+
+// What a store pays a month on a plan: its agreed price if it has one, else
+// the plan's, plus its add-ons. An agreed price of zero means it pays nothing
+// at all, and is never invoiced.
+export function feeOn(tenant, id) {
+  const agreed = tenant?.plan_price;
+  if (agreed != null && Number(agreed) === 0) return 0;
+  return (agreed != null ? Number(agreed) : planPrice(id)) + Number(tenant?.addons_fee ?? 0);
+}

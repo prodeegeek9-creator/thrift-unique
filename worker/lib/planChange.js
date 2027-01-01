@@ -1,5 +1,5 @@
 import { db } from './supabase.js';
-import { TIERS, PLAN_PRICES, COMMISSION, FLAG_MIN_TIER, planIncludes, tierRank } from './plans.js';
+import { commissionOf, feeOn, isOnSale, planPrice, tierRank } from './plans.js';
 
 // A store changing its own plan.
 //
@@ -34,7 +34,7 @@ export class PlanChangeError extends Error {
 //     amount, effective_at, blocked }
 export function quoteChange(tenant, tier, now = new Date()) {
   const base = { tier, kind: null, when: null, amount: 0, effective_at: null, blocked: null };
-  if (!TIERS.includes(tier)) return { ...base, blocked: 'Pick a plan.' };
+  if (!isOnSale(tier) && tier !== tenant.tier) return { ...base, blocked: 'Pick a plan.' };
   if (tenant.plan_price != null) {
     return { ...base, blocked: 'Your plan price was agreed with Vendwyze. Message us to change your plan.' };
   }
@@ -59,7 +59,7 @@ export function quoteChange(tenant, tier, now = new Date()) {
   // The difference in monthly price, for the days left of what is paid for,
   // counting a month as 30 days.
   const days = (until.getTime() - now.getTime()) / DAY;
-  const diff = (PLAN_PRICES[tier] - PLAN_PRICES[tenant.tier]) * (days / 30);
+  const diff = (planPrice(tier) - planPrice(tenant.tier)) * (days / 30);
   const amount = Math.ceil(diff);
   return {
     ...base,
@@ -70,14 +70,14 @@ export function quoteChange(tenant, tier, now = new Date()) {
   };
 }
 
-// Puts a store on `tier` now: the plan, its features, and its commission if
-// it was on the standard rate for its old plan (a rate the operator agreed is
+// Puts a store on `tier` now: the plan (its features follow in the database,
+// migration 0056), and its commission if it was on the standard rate for its old plan (a rate the operator agreed is
 // left alone). An open, unpaid monthly invoice moves to the new price.
 export async function applyTier(cfg, tenantId, tier) {
-  const tenant = await db(cfg).one('tenants', `id=eq.${tenantId}&select=id,tier,commission_pct,plan_price`);
+  const tenant = await db(cfg).one('tenants', `id=eq.${tenantId}&select=id,tier,commission_pct,plan_price,addons_fee`);
   if (!tenant) return null;
 
-  const standard = Number(tenant.commission_pct) === COMMISSION[tenant.tier];
+  const standard = Number(tenant.commission_pct) === commissionOf(tenant.tier);
   await db(cfg).update(
     'tenants',
     `id=eq.${tenantId}`,
@@ -85,24 +85,16 @@ export async function applyTier(cfg, tenantId, tier) {
       tier,
       next_tier: null,
       next_tier_at: null,
-      ...(standard ? { commission_pct: COMMISSION[tier] } : {}),
+      ...(standard ? { commission_pct: commissionOf(tier) } : {}),
     },
     { returning: false }
   );
-
-  for (const flag of Object.keys(FLAG_MIN_TIER)) {
-    await db(cfg).insert(
-      'tenant_features',
-      { tenant_id: tenantId, flag, enabled: planIncludes(tier, flag) },
-      { onConflict: 'tenant_id,flag', merge: true, returning: false }
-    );
-  }
 
   if (tenant.plan_price == null) {
     await db(cfg).update(
       'plan_invoices',
       `tenant_id=eq.${tenantId}&kind=eq.period&status=eq.open`,
-      { tier, amount: PLAN_PRICES[tier] },
+      { tier, amount: feeOn(tenant, tier) },
       { returning: false }
     );
   }
@@ -183,7 +175,7 @@ async function repriceNextInvoice(cfg, tenant, tier) {
   await db(cfg).update(
     'plan_invoices',
     `tenant_id=eq.${tenant.id}&kind=eq.period&status=eq.open&period_start=gte.${encodeURIComponent(from)}`,
-    { tier, amount: PLAN_PRICES[tier] },
+    { tier, amount: feeOn(tenant, tier) },
     { returning: false }
   );
 }

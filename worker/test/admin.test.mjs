@@ -632,8 +632,8 @@ test("a live store shows its owner's details", async () => {
 
 test('an owner moves a store to another plan: tier, commission and features, audited', async () => {
   const { sb, restore } = ctx();
-  // An override set by hand, which the plan change is meant to replace.
-  sb.tables.tenant_features.push({ tenant_id: TENANT, flag: 'contacts', enabled: false });
+  // Switched by hand for this store, which a plan change leaves alone.
+  sb.tables.tenant_features.push({ tenant_id: TENANT, flag: 'contacts', enabled: false, source: 'override' });
   try {
     const res = await worker.fetch(
       call(`/api/admin/tenants/${TENANT}/plan`, {
@@ -649,9 +649,9 @@ test('an owner moves a store to another plan: tier, commission and features, aud
 
     const flag = (f) => sb.tables.tenant_features.find((r) => r.tenant_id === TENANT && r.flag === f)?.enabled;
     assert.equal(flag('analytics'), true);
-    assert.equal(flag('contacts'), true);
+    assert.equal(flag('contacts'), false);
     assert.equal(flag('team'), true);
-    // One row per flag, updated in place.
+    // One row per flag.
     assert.equal(sb.tables.tenant_features.filter((r) => r.flag === 'contacts').length, 1);
 
     const row = sb.tables.operator_audit.at(-1);

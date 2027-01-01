@@ -11,11 +11,10 @@ import {
   settleInvoice,
   payPageUrl,
   ownerChat,
-  PLAN_PRICES,
   TRIAL_DAYS,
 } from '../lib/billing.js';
 import { say } from './waha.js';
-import { TIERS, PLAN_PITCH, COMING_SOON } from '../lib/plans.js';
+import { planName, planPrice, plansOnSale } from '../lib/plans.js';
 import { quoteChange, changePlan, PlanChangeError } from '../lib/planChange.js';
 import { nudgeStats, pickNudge, recordLocked } from '../lib/nudges.js';
 
@@ -71,7 +70,7 @@ async function member(request, env, tenantId, roles) {
 }
 
 const TENANT_FIELDS =
-  'id,slug,name,tier,status,whatsapp_number,billing_status,paid_until,plan_price,auto_renew,next_tier,next_tier_at';
+  'id,slug,name,tier,status,whatsapp_number,billing_status,paid_until,plan_price,addons_fee,auto_renew,next_tier,next_tier_at';
 
 async function summary(request, env) {
   const tenantId = new URL(request.url).searchParams.get('tenant');
@@ -95,19 +94,22 @@ async function summary(request, env) {
   return json({
     // The plan picker: each plan's price and what it gives, and what moving
     // to it would do right now.
-    plans: TIERS.map((tier) => ({
-      tier,
-      price: PLAN_PRICES[tier],
-      features: PLAN_PITCH[tier],
-      coming_soon: COMING_SOON[tier] ?? null,
-      change: quoteChange(tenant, tier, now),
+    plans: plansOnSale().map((p) => ({
+      tier: p.id,
+      name: p.name,
+      price: planPrice(p.id),
+      commission_pct: Number(p.commission_pct),
+      commission_negotiable: p.commission_negotiable,
+      features: p.highlights,
+      coming_soon: p.coming_soon,
+      change: quoteChange(tenant, p.id, now),
     })),
     next_tier: tenant.next_tier ?? null,
     next_tier_at: tenant.next_tier_at ?? null,
     open_upgrade: upgrade ? { tier: upgrade.tier, amount: Number(upgrade.amount), pay_url: payPageUrl(cfg, upgrade) } : null,
     tier: tenant.tier,
     price: priceFor(tenant),
-    standard_prices: PLAN_PRICES,
+    addons_fee: Number(tenant.addons_fee ?? 0),
     trial_days: TRIAL_DAYS,
     status: tenant.status === 'onboarding' ? 'awaiting_approval' : priceFor(tenant) === 0 ? 'free' : tenant.billing_status,
     paid_until: tenant.paid_until,
@@ -228,8 +230,8 @@ async function payPage(request, env, ref) {
   return json({
     store: tenant?.name ?? null,
     kind: invoice.kind ?? 'period',
-    from_tier: invoice.from_tier ?? null,
-    tier: invoice.tier,
+    from_plan: invoice.from_tier ? planName(invoice.from_tier) : null,
+    plan: planName(invoice.tier),
     amount: Number(invoice.amount),
     period_start: invoice.period_start,
     period_end: invoice.period_end,

@@ -6,11 +6,21 @@ import { postToStatus } from './waha.js';
 import { makePaymentLink } from '../lib/paylinks.js';
 import { normalizeNumber } from '../lib/phone.js';
 import { parsePrice } from '../lib/bot.js';
+import { saveListing } from '../lib/saveListing.js';
+import { refusalIn } from '../lib/limits.js';
+import { kickJobs } from '../lib/jobs.js';
+import { checkAttributes } from '../../shared/templates.js';
 
 // Listing actions that need the Worker.
 //
+// POST /api/listings/save { tenant, id?, template_id?, title, price, … }
+// POST /api/listings/state { tenant, id, state: 'sold' | 'archived' }
 // POST /api/listings/status { tenant, id }
 // POST /api/listings/payment-link { tenant, id, price? }
+//
+// Saving goes through here so a listing is checked against its template, and
+// the activity log and the jobs it needs are written with it
+// (lib/saveListing.js).
 //
 // Posting a listing to the store's WhatsApp Status, for items added from the
 // dashboard (the bot does it by itself for items listed over WhatsApp), or to
@@ -19,11 +29,174 @@ import { parsePrice } from '../lib/bot.js';
 
 const ROLES = ['owner', 'manager', 'staff'];
 
-export async function handleListings(request, env, path) {
+export async function handleListings(request, env, path, ctx) {
   const rest = path.slice('/api/listings'.length) || '/';
+  if (rest === '/save' && request.method === 'POST') return save(request, env, ctx);
+  if (rest === '/state' && request.method === 'POST') return setState(request, env);
   if (rest === '/status' && request.method === 'POST') return postStatus(request, env);
   if (rest === '/payment-link' && request.method === 'POST') return paymentLink(request, env);
   return json({ error: 'Not found' }, 404);
+}
+
+const MAX_PHOTOS = 4;
+const MAX_QUANTITY = 9999;
+const MAX_PRICE = 9_999_999_999; // products.price is numeric(12,2)
+const CONDITIONS = ['brand_new', 'excellent', 'good', 'fair'];
+const ID = /^[0-9a-f-]{36}$/i;
+
+async function save(request, env, ctx) {
+  const cfg = require_(env, 'supabaseUrl', 'serviceKey');
+  const body = await request.json().catch(() => ({}));
+  const tenantId = body?.tenant;
+  const id = body?.id ?? null;
+
+  let member;
+  try {
+    member = await requireMember(request, cfg, tenantId, { roles: ROLES });
+  } catch (err) {
+    if (err instanceof NotMember) return refuseMember(err);
+    throw err;
+  }
+  const bad = (error, status = 400, extra = {}) => json({ error, ...extra }, status);
+  if (id !== null && !ID.test(id)) return bad('Bad listing');
+  if (body.template_id != null && !ID.test(body.template_id)) return bad('Pick what kind of item it is.');
+
+  const [existing, template] = await Promise.all([
+    id
+      ? db(cfg).one('products', `id=eq.${id}&tenant_id=eq.${tenantId}&select=id,status,condition,images,template_id,attributes`)
+      : null,
+    // Everybody's, or this store's own.
+    body.template_id
+      ? db(cfg).one(
+          'listing_templates',
+          `id=eq.${body.template_id}&or=(tenant_id.is.null,tenant_id.eq.${tenantId})&select=id,version,uses_condition,active`
+        )
+      : null,
+  ]);
+  if (id && !existing) return bad('No such listing', 404);
+  // One switched off since stays usable for the listings that have it.
+  if (body.template_id && !(template && (template.active || existing?.template_id === template.id))) {
+    return bad('That kind of listing is no longer available. Pick another.', 409);
+  }
+
+  const title = String(body.title ?? '').trim().replace(/\s+/g, ' ');
+  if (!title) return bad('Give the item a name.');
+  if (title.length > 120) return bad('The name is too long: 120 letters at most.');
+  const description = String(body.description ?? '').trim();
+  if (description.length > 2000) return bad('The description is too long.');
+  // Higher than the bot's limit: a house is a listing too.
+  const price = Math.round(Number(body.price) * 100) / 100;
+  if (!(price > 0) || price > MAX_PRICE) return bad('Enter a price, e.g. 35000 or 35k.');
+
+  // A photo is a path in the store's own folder. Anything else would show
+  // another store's file, or somebody else's server, on this store's page.
+  const ours = (path) => typeof path === 'string' && !path.includes('..') && path.startsWith(`${tenantId}/`);
+  const before = existing?.images ?? [];
+  const images = Array.isArray(body.images) ? [...new Set(body.images)] : [];
+  if (!images.length) return bad('Add at least one photo.');
+  if (images.length > Math.max(MAX_PHOTOS, before.length)) return bad(`Up to ${MAX_PHOTOS} photos.`);
+  if (!images.every((p) => ours(p) || before.includes(p))) return bad('One of those photos is not yours. Add it again.');
+
+  const usesCondition = template ? template.uses_condition : true;
+  const condition = usesCondition ? body.condition ?? existing?.condition ?? 'good' : null;
+  if (usesCondition && !CONDITIONS.includes(condition)) return bad('Pick a condition.');
+
+  let attributes = {};
+  if (template) {
+    const version = await db(cfg).one(
+      'listing_template_versions',
+      `template_id=eq.${template.id}&version=eq.${template.version}&select=fields`
+    );
+    const fields = version?.fields ?? [];
+    const checked = checkAttributes(fields, body.attributes ?? {});
+    const stored = existing?.attributes ?? {};
+    const foreign = fields.find(
+      (f) => f.type === 'image' && checked.attributes[f.key] && !ours(checked.attributes[f.key]) && checked.attributes[f.key] !== stored[f.key]
+    );
+    if (foreign) checked.problems.push({ key: foreign.key, message: `Add the photo for “${foreign.label}” again.` });
+    if (checked.problems.length) return bad(checked.problems[0].message, 400, { problems: checked.problems });
+    // Answers to a field since taken out of this template are kept, in case it
+    // comes back.
+    const gone =
+      existing?.template_id === template.id
+        ? Object.fromEntries(Object.entries(stored).filter(([key]) => !fields.some((f) => f.key === key)))
+        : {};
+    attributes = { ...gone, ...checked.attributes };
+  }
+
+  // Stock is only sent when it was changed, with the number it was changed
+  // from: one may have sold while the form was open.
+  let quantity;
+  if (body.quantity != null) {
+    quantity = Number(body.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) return bad('Enter how many you have, e.g. 1.');
+    if (existing && existing.status !== 'active') return bad("This listing isn't live, so it has no stock to change.", 409);
+  }
+
+  const allow = body.allow_negotiation === true;
+  const fields = {
+    title,
+    description: description || null,
+    price,
+    condition,
+    images,
+    allow_negotiation: allow,
+    template_id: template?.id ?? null,
+    template_version: template?.version ?? null,
+    attributes,
+    ...(quantity != null ? { quantity_available: quantity } : {}),
+  };
+
+  const post = !id && body.post_status === true;
+  let product;
+  try {
+    product = await saveListing(cfg, tenantId, fields, {
+      id,
+      actor: member.userId,
+      expectQuantity: id && quantity != null && Number.isInteger(body.expect_quantity) ? body.expect_quantity : null,
+      jobs: post ? [{ kind: 'status.post', max_attempts: 3 }] : [],
+    });
+  } catch (err) {
+    const refused = refusalIn(err);
+    if (refused) return bad(refused.message, 409, { reason: refused.hint });
+    if (err?.status === 404) return bad('No such listing', 404);
+    throw err;
+  }
+  if (post) kickJobs(env, ctx);
+
+  return json({ ok: true, id: product.id, public_code: product.public_code, posting: post });
+}
+
+// Sold somewhere else, or taken down. Archived rather than deleted: an order
+// needs the item it was for.
+async function setState(request, env) {
+  const cfg = require_(env, 'supabaseUrl', 'serviceKey');
+  const body = await request.json().catch(() => ({}));
+  const id = String(body?.id ?? '');
+
+  let member;
+  try {
+    member = await requireMember(request, cfg, body?.tenant, { roles: ROLES });
+  } catch (err) {
+    if (err instanceof NotMember) return refuseMember(err);
+    throw err;
+  }
+  if (!ID.test(id)) return json({ error: 'Bad listing' }, 400);
+  const patch = {
+    sold: { status: 'sold', sold_at: new Date().toISOString(), quantity_available: 0 },
+    archived: { status: 'archived' },
+  }[body.state];
+  if (!patch) return json({ error: 'Bad state' }, 400);
+
+  const existing = await db(cfg).one('products', `id=eq.${id}&tenant_id=eq.${member.tenantId}&select=status`);
+  if (!existing) return json({ error: 'No such listing' }, 404);
+  if (existing.status === body.state) return json({ ok: true });
+  if (body.state === 'sold' && existing.status !== 'active') {
+    return json({ error: 'Only a live listing can be marked as sold.' }, 409);
+  }
+
+  await saveListing(cfg, member.tenantId, patch, { id, actor: member.userId });
+  return json({ ok: true });
 }
 
 async function postStatus(request, env) {

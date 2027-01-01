@@ -10,6 +10,7 @@ import {
   setCategoryAccepted,
   setShotRequirement,
 } from '../lib/photoRules.js';
+import { planForFeature } from '../lib/features.js';
 
 // What people bringing this store items must photograph (migration 0041).
 //
@@ -133,26 +134,29 @@ export default function PhotoRequirements({ tenant, isOwner }) {
   );
 }
 
-// What a Starter store sees in its place: the plain intake has no photo
-// checks to configure, so say what Growth adds rather than show dead controls.
+// What a store without photo checks sees in its place: the plain intake has
+// nothing to configure, so say what they add rather than show dead controls.
 export function PhotoRequirementsLocked() {
+  const plan = planForFeature('photo_review');
   return (
     <section className="card mt-4 max-w-lg p-5">
       <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
         Photo requirements <TierBadge flag="photo_review" />
       </h2>
       <p className="mt-0.5 text-sm text-muted">
-        On Growth, every photo people send with an item is checked as it arrives: blurry, dark
+        {plan ? `On ${plan.name}, every` : 'Every'} photo people send with an item is checked as it arrives: blurry, dark
         or wrong photos are sent back, and sellers are told exactly which shots are missing
         before the item reaches your review queue. You choose which categories you take and
         which shots each one needs.
       </p>
-      <Link
-        to="/dashboard/billing?plan=growth"
-        className="mt-3 inline-block text-sm font-semibold text-green underline-offset-2 hover:underline"
-      >
-        See Growth
-      </Link>
+      {plan ? (
+        <Link
+          to={`/dashboard/billing?plan=${plan.id}`}
+          className="mt-3 inline-block text-sm font-semibold text-green underline-offset-2 hover:underline"
+        >
+          See {plan.name}
+        </Link>
+      ) : null}
     </section>
   );
 }

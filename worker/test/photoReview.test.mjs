@@ -697,7 +697,7 @@ test("a suspended store's ready items wait instead of being filed or lost", asyn
   }
 });
 
-test('the minute cron files drafts and runs nothing else', async () => {
+test('the minute cron files drafts and runs queued jobs, and none of the hourly work', async () => {
   const { supabase, restore } = setup(readySeed());
   try {
     const waits = [];
@@ -705,7 +705,7 @@ test('the minute cron files drafts and runs nothing else', async () => {
     await Promise.all(waits);
     assert.equal(supabase.tables.submissions.length, 1);
     const rpcs = supabase.calls.filter((c) => c.table === 'rpc').map((c) => c.rpc);
-    assert.deepEqual(rpcs, ['expire_stale_listing_drafts']);
+    assert.deepEqual(rpcs.filter((r) => r !== 'plan_catalog').sort(), ['claim_jobs', 'expire_stale_listing_drafts']);
     // The hourly jobs (escrow, payouts, billing) never touched their tables.
     assert.ok(!supabase.calls.some((c) => ['orders', 'payouts', 'plan_invoices'].includes(c.table)));
   } finally {

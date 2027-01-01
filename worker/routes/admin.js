@@ -3,7 +3,8 @@ import { COLUMNS } from '../lib/columns.js';
 import { approveStore } from '../lib/provision.js';
 import { approvedMessage } from '../lib/bot.js';
 import { sendText, getSession, phoneFromChatId } from '../lib/waha.js';
-import { TIERS, FLAG_MIN_TIER, planIncludes } from '../lib/plans.js';
+import { loadPlans, planOf } from '../lib/plans.js';
+import { entitlements } from '../lib/limits.js';
 import { normalizeNumber } from '../lib/phone.js';
 import { sendPayout, MAX_ATTEMPTS } from '../lib/transfers.js';
 import { startTrial, ensureInvoice, settleInvoice, priceFor } from '../lib/billing.js';
@@ -14,6 +15,9 @@ import { requireOperator, refuse, audit, NotOperator } from '../lib/operator.js'
 import { reconcile } from '../lib/reconcile.js';
 import { releaseEscrow } from '../lib/orders.js';
 import { split } from '../lib/money.js';
+import {
+  listPlans, savePlan, saveAddon, storeEntitlements, setStoreAddon, setStoreLimit, listTemplates, saveTemplate, listJobs, retryJob,
+} from './adminCore.js';
 import { listTeam, addToTeam, changeTeam, teamLink } from './adminTeam.js';
 import { aiLog, botLog } from './adminLogs.js';
 import { generateInvite } from '../lib/accounts.js';
@@ -67,6 +71,20 @@ export async function handleAdmin(request, env, path) {
   if (rest === '/audit' && method === 'GET') return listAudit(cfg);
   if (rest === '/ai' && method === 'GET') return aiLog(cfg, new URL(request.url));
   if (rest === '/bot' && method === 'GET') return botLog(cfg, new URL(request.url));
+
+  // What the platform sells and how listings are shaped (routes/adminCore.js).
+  if (rest === '/plans' && method === 'GET') return listPlans(cfg);
+  if (rest === '/plans' && method === 'POST') return savePlan(request, cfg, op);
+  if (rest === '/addons' && method === 'POST') return saveAddon(request, cfg, op);
+  if (rest === '/templates' && method === 'GET') return listTemplates(cfg);
+  if (rest === '/templates' && method === 'POST') return saveTemplate(request, cfg, op);
+  if (rest === '/jobs' && method === 'GET') return listJobs(cfg);
+  const job = rest.match(/^\/jobs\/([0-9a-f-]{36})\/retry$/i);
+  if (job && method === 'POST') return retryJob(request, cfg, op, job[1]);
+  const store = rest.match(/^\/tenants\/([0-9a-f-]{36})\/(entitlements|addon|limit)$/i);
+  if (store && store[2] === 'entitlements' && method === 'GET') return storeEntitlements(cfg, store[1]);
+  if (store && store[2] === 'addon' && method === 'POST') return setStoreAddon(request, cfg, op, store[1]);
+  if (store && store[2] === 'limit' && method === 'POST') return setStoreLimit(request, cfg, op, store[1]);
 
   const tenantDetail = rest.match(/^\/tenants\/([0-9a-f-]{36})$/i);
   if (tenantDetail && method === 'GET') return tenantView(cfg, tenantDetail[1]);
@@ -290,9 +308,9 @@ async function listTenants(cfg) {
 }
 
 async function tenantView(cfg, tenantId) {
-  const [tenant, flags, members, orders, products, submissions, payoutAccount, payouts, planInvoices] = await Promise.all([
+  const [tenant, flags, members, orders, products, submissions, payoutAccount, payouts, planInvoices, entitled] = await Promise.all([
     db(cfg).one('tenants', `id=eq.${tenantId}&select=${COLUMNS.tenant}`),
-    db(cfg).select('tenant_features', `tenant_id=eq.${tenantId}&select=flag,enabled&order=flag.asc`),
+    db(cfg).select('tenant_features', `tenant_id=eq.${tenantId}&select=flag,enabled,source&order=flag.asc`),
     db(cfg).select(
       'tenant_members',
       `tenant_id=eq.${tenantId}&select=user_id,role,email,display_name,accepted_at,created_at`
@@ -325,6 +343,7 @@ async function tenantView(cfg, tenantId) {
       `tenant_id=eq.${tenantId}&select=id,tier,amount,period_start,period_end,status,paid_at,paid_via` +
         '&order=period_start.desc&limit=12'
     ),
+    entitlements(cfg, tenantId),
   ]);
 
   if (!tenant) return json({ error: 'No such tenant' }, 404);
@@ -362,6 +381,7 @@ async function tenantView(cfg, tenantId) {
     signup,
     owner,
     flags,
+    entitlements: entitled,
     members,
     listings: {
       counts: countStatus(products),
@@ -426,28 +446,18 @@ async function listAudit(cfg) {
 
 // ── WRITES ───────────────────────────────────────────────────────────────────
 
+// A feature switched on or off for one store, whatever its plan says. It stays
+// that way when the plan changes, until `enabled: null` hands it back.
 async function setFlag(request, cfg, op, tenantId) {
   const { flag, enabled } = await request.json().catch(() => ({}));
-  if (typeof flag !== 'string' || typeof enabled !== 'boolean') {
-    return json({ error: 'Need { flag, enabled }' }, 400);
+  if (typeof flag !== 'string' || (enabled !== null && typeof enabled !== 'boolean')) {
+    return json({ error: 'Need { flag, enabled }, where null means whatever the plan says' }, 400);
   }
 
-  // Upsert by hand: a flag row may not exist yet if the tenant predates it.
-  const existing = await db(cfg).one(
-    'tenant_features',
-    `tenant_id=eq.${tenantId}&flag=eq.${encodeURIComponent(flag)}&select=flag`
-  );
+  if (!(await loadPlans(cfg)).features.some((f) => f.key === flag)) return json({ error: 'No such feature' }, 404);
+  if (!(await db(cfg).one('tenants', `id=eq.${tenantId}&select=id`))) return json({ error: 'No such tenant' }, 404);
 
-  if (existing) {
-    await db(cfg).update(
-      'tenant_features',
-      `tenant_id=eq.${tenantId}&flag=eq.${encodeURIComponent(flag)}`,
-      { enabled },
-      { returning: false }
-    );
-  } else {
-    await db(cfg).insert('tenant_features', { tenant_id: tenantId, flag, enabled }, { returning: false });
-  }
+  await db(cfg).rpc('set_tenant_feature', { target: tenantId, p_flag: flag, p_enabled: enabled });
 
   await audit(cfg, op.userId, 'flag.set', { tenantId, subject: flag, detail: { enabled } });
   return json({ ok: true, flag, enabled });
@@ -455,9 +465,8 @@ async function setFlag(request, cfg, op, tenantId) {
 
 // Moving a store to another plan, and what it pays.
 //
-// The features are reset to the new plan's: this is the deliberate "move
-// between tiers" operation seed_tenant_features() leaves to somebody else, so
-// an override set by hand is replaced. Flags can be adjusted again after.
+// The store's features follow by themselves (migration 0056): the new plan's,
+// its add-ons, and anything switched by hand for this store, which stays.
 async function setPlan(request, cfg, op, tenantId) {
   const body = await request.json().catch(() => ({}));
   const tier = body?.tier;
@@ -473,7 +482,9 @@ async function setPlan(request, cfg, op, tenantId) {
     }
   }
 
-  if (!TIERS.includes(tier)) return json({ error: 'Pick a plan.' }, 400);
+  await loadPlans(cfg, { fresh: true });
+  const plan = planOf(tier);
+  if (!plan) return json({ error: 'Pick a plan.' }, 400);
   if (!Number.isFinite(commission) || commission < 0 || commission > 100) {
     return json({ error: 'Commission is a percentage between 0 and 100.' }, 400);
   }
@@ -481,6 +492,9 @@ async function setPlan(request, cfg, op, tenantId) {
 
   const tenant = await db(cfg).one('tenants', `id=eq.${tenantId}&select=id,tier,commission_pct,plan_price`);
   if (!tenant) return json({ error: 'No such tenant' }, 404);
+  if (plan.price == null && (planPrice !== undefined ? planPrice : tenant.plan_price) == null) {
+    return json({ error: `${plan.name} has no price yet. Enter what this store pays, 0 for free.` }, 400);
+  }
 
   await db(cfg).update(
     'tenants',
@@ -488,14 +502,6 @@ async function setPlan(request, cfg, op, tenantId) {
     { tier, commission_pct: pct, ...(planPrice !== undefined ? { plan_price: planPrice } : {}) },
     { returning: false }
   );
-
-  for (const flag of Object.keys(FLAG_MIN_TIER)) {
-    await db(cfg).insert(
-      'tenant_features',
-      { tenant_id: tenantId, flag, enabled: planIncludes(tier, flag) },
-      { onConflict: 'tenant_id,flag', merge: true, returning: false }
-    );
-  }
 
   await audit(cfg, op.userId, 'tenant.plan', {
     tenantId,
@@ -515,7 +521,7 @@ async function recordPlanPayment(request, cfg, op, tenantId) {
   const { note } = await request.json().catch(() => ({}));
   const tenant = await db(cfg).one(
     'tenants',
-    `id=eq.${tenantId}&select=id,slug,name,tier,status,whatsapp_number,billing_status,paid_until,plan_price,auto_renew`
+    `id=eq.${tenantId}&select=id,slug,name,tier,status,whatsapp_number,billing_status,paid_until,plan_price,addons_fee,auto_renew`
   );
   if (!tenant) return json({ error: 'No such tenant' }, 404);
   if (!priceFor(tenant)) return json({ error: 'This store pays no plan fee.' }, 409);
