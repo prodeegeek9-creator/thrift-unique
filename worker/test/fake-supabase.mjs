@@ -68,6 +68,9 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     inventory_movements: [],
     inventory_settings: [],
     stock_alerts: [],
+    connections: [],
+    publications: [],
+    publication_attempts: [],
     ...structuredClone(seed),
   };
 
@@ -98,6 +101,7 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     pet_invites: ['tenant_id', 'phone'],
     pet_resends: 'id',
     pet_waitlist: ['tenant_id', 'chat_id'],
+    connections: ['tenant_id', 'kind', 'url'],
     consignor_accounts: ['tenant_id', 'seller_chat_id'],
     payment_problems: ['kind', 'key'],
     web_signup_codes: 'code',

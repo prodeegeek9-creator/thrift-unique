@@ -22,6 +22,7 @@ import { addNumber, linkNumber, numberStatus, removeNumber, saveWhatsappSettings
 import { describe } from './healthCheck.js';
 import { listTeam, addToTeam, changeTeam, teamLink } from './adminTeam.js';
 import { aiLog, botLog } from './adminLogs.js';
+import { adoptPetSite, petSiteState, releasePetSite } from '../lib/petSite.js';
 import { generateInvite } from '../lib/accounts.js';
 import { refundOrder, refundPreview, retryRefund, RefundError } from '../lib/refunds.js';
 
@@ -124,6 +125,9 @@ export async function handleAdmin(request, env, path) {
     cfg.publicOrigin = originOf(request, cfg);
     return storeMemberLink(cfg, op, memberLink[1], memberLink[2]);
   }
+
+  const petSite = rest.match(/^\/tenants\/([0-9a-f-]{36})\/pet-site$/i);
+  if (petSite && method === 'POST') return setPetSite(request, cfg, op, petSite[1]);
 
   const paused = rest.match(/^\/tenants\/([0-9a-f-]{36})\/payouts-paused$/i);
   if (paused && method === 'POST') return setPayoutsPaused(request, cfg, op, paused[1]);
@@ -407,6 +411,7 @@ async function tenantView(cfg, tenantId) {
       counts: countStatus(products),
       recent: products.slice(0, 24),
     },
+    petSite: flags.some((f) => f.flag === 'pet_listings' && f.enabled) ? await petSiteState(cfg, tenantId) : null,
     payoutAccount,
     payouts,
     billing: { price: priceFor(tenant), invoices: planInvoices },
@@ -577,6 +582,24 @@ async function setPayoutsPaused(request, cfg, op, tenantId) {
     for (const p of pending) if ((await sendPayout(cfg, p).catch(() => null)) === 'sent') sent += 1;
   }
   return json({ ok: true, paused, sent });
+}
+
+// A pet store's site: on a connection of its own, or back to the Worker's
+// settings (lib/petSite.js).
+async function setPetSite(request, cfg, op, tenantId) {
+  const { own } = await request.json().catch(() => ({}));
+  if (typeof own !== 'boolean') return json({ error: 'Need { own }' }, 400);
+  const pets = await db(cfg).one('tenant_features', `tenant_id=eq.${tenantId}&flag=eq.pet_listings&enabled=eq.true&select=tenant_id`);
+  if (!pets) return json({ error: "This store doesn't list pets" }, 409);
+
+  if (own) {
+    const done = await adoptPetSite(cfg, tenantId, op.userId);
+    if (done.error) return json({ error: done.error }, 409);
+  } else {
+    await releasePetSite(cfg, tenantId);
+  }
+  await audit(cfg, op.userId, own ? 'pet_site.own' : 'pet_site.shared', { tenantId });
+  return json({ ok: true });
 }
 
 // One more go at a payout that is stuck: Paystack refused it, or it used up

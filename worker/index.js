@@ -37,6 +37,8 @@ import { finishWaitingChats, forgetOldInbox } from './routes/aiBot.js';
 import { checkHealth } from './routes/healthCheck.js';
 import { handleImports } from './routes/imports.js';
 import { runJobs, forgetOldJobs } from './lib/jobs.js';
+import { handleWebsites } from './routes/websites.js';
+import { checkWebsites, kickSites, syncWebsites } from './lib/siteSync.js';
 import { handleCheckout } from './routes/checkout.js';
 import { handleOrders } from './routes/orders.js';
 
@@ -108,6 +110,12 @@ export default {
           .then((r) => (r.done || r.retried || r.failed) && console.log(`jobs: ${JSON.stringify(r)}`))
           .catch((err) => console.error('jobs:', err?.message ?? err))
       );
+      // Listings that changed, sent to the stores' own websites (lib/siteSync.js).
+      ctx.waitUntil(
+        syncWebsites(env)
+          .then((r) => r && console.log(`websites: ${JSON.stringify(r)}`))
+          .catch((err) => console.error('websites:', err?.message ?? err))
+      );
       // Sellers' messages whose Worker died before answering (routes/aiBot.js).
       ctx.waitUntil(
         finishWaitingChats(env)
@@ -164,6 +172,7 @@ export default {
     }
 
     ctx.waitUntil(forgetOldInbox(env).catch((err) => console.error('old inbox:', err?.message ?? err)));
+    ctx.waitUntil(checkWebsites(env).catch((err) => console.error('website checks:', err?.message ?? err)));
     ctx.waitUntil(forgetOldJobs(env).catch((err) => console.error('old jobs:', err?.message ?? err)));
     ctx.waitUntil(
       releaseExpiredHolds(env)
@@ -267,7 +276,14 @@ async function api(request, env, path, ctx) {
 
   // Saving a listing, and posting it to the store's WhatsApp Status.
   if (path.startsWith('/api/listings')) {
-    return handleListings(request, env, path, ctx);
+    const res = await handleListings(request, env, path, ctx);
+    if (res.ok && /\/(save|state|stock)$/.test(path)) kickSites(env, ctx);
+    return res;
+  }
+
+  // A store's own websites, kept up to date with its listings.
+  if (path.startsWith('/api/websites')) {
+    return handleWebsites(request, env, path, ctx);
   }
 
   // A spreadsheet of listings.

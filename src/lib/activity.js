@@ -32,6 +32,9 @@ const ACTIONS = {
   'team.added': 'Added to the team:',
   'team.removed': 'Removed from the team:',
   'team.role': 'Changed the role of',
+  'website.connected': 'Connected the website',
+  'website.broken': 'Stopped being accepted by the website',
+  'website.disconnected': 'Disconnected the website',
   'store.updated': 'Changed the store details of',
   'store.plan': 'Changed the plan of',
 };

@@ -45,6 +45,9 @@ export const keys = {
 
   staff: (t) => ['tenant', t, 'staff'],
   photoSettings: (t) => ['tenant', t, 'photo-settings'],
+  websites: (t) => ['tenant', t, 'websites'],
+  websiteListings: (t, id) => ['tenant', t, 'websites', id, 'listings'],
+  websiteOptions: (t, id, type) => ['tenant', t, 'website-options', id, type],
   channels: (t) => ['tenant', t, 'channels'],
   overview: (t) => ['tenant', t, 'overview'],
 };

@@ -17,6 +17,7 @@
 import { require_ } from '../lib/env.js';
 import { db } from '../lib/supabase.js';
 import { petLiveMessage, petShareMessage } from '../lib/petIntake.js';
+import { withPetSite } from '../lib/petSite.js';
 import { say } from './waha.js';
 
 const MAX_ATTEMPTS = 5;
@@ -78,8 +79,6 @@ function withPosts(pages, posts) {
 
 export async function notifyLivePets(env, { limit = 25 } = {}) {
   const cfg = require_(env, 'supabaseUrl', 'serviceKey');
-  if (!cfg.petListingsUrl || !cfg.petListingsKey) return null;
-
   const stale = new Date(Date.now() - STALE_DAYS * 86_400_000).toISOString();
   await db(cfg).update('pet_listings', `status=eq.pending&created_at=lt.${stale}`, { status: 'expired' }, { returning: false });
 
@@ -89,6 +88,29 @@ export async function notifyLivePets(env, { limit = 25 } = {}) {
   );
   if (!rows.length) return null;
 
+  // Each store's listings are asked about on that store's site.
+  const sites = new Map();
+  for (const row of rows) {
+    if (!sites.has(row.tenant_id)) {
+      const site = await withPetSite(cfg, row.tenant_id);
+      sites.set(row.tenant_id, site.petListingsUrl && site.petListingsKey ? { cfg: site, rows: [] } : null);
+    }
+    sites.get(row.tenant_id)?.rows.push(row);
+  }
+
+  const out = { notified: 0, expired: 0, failed: 0 };
+  const budget = { notices: 0 };
+  let asked = false;
+  for (const site of sites.values()) {
+    if (!site) continue;
+    const answered = await notifyFromSite(site.cfg, site.rows, out, budget);
+    asked ||= answered;
+  }
+  return asked ? out : null;
+}
+
+// One store's listings, on its own site. False when the site did not answer.
+async function notifyFromSite(cfg, rows, out, budget) {
   // Which of them are live? The site answers { live: [slug…], missing: [slug…] }.
   let answer;
   try {
@@ -98,12 +120,12 @@ export async function notifyLivePets(env, { limit = 25 } = {}) {
     });
     if (!res.ok) {
       console.error('pet listing status refused:', res.status, (await res.text().catch(() => '')).slice(0, 200));
-      return null;
+      return false;
     }
     answer = await res.json();
   } catch (err) {
     console.error('pet listing status failed:', err?.message ?? err);
-    return null;
+    return false;
   }
   const live = new Set(Array.isArray(answer?.live) ? answer.live : []);
   const missing = new Set(Array.isArray(answer?.missing) ? answer.missing : []);
@@ -114,9 +136,6 @@ export async function notifyLivePets(env, { limit = 25 } = {}) {
 
   const origin = new URL(cfg.petListingsUrl).origin;
   const tenants = new Map();
-  const out = { notified: 0, expired: 0, failed: 0 };
-
-  let notices = 0;
   for (const row of rows) {
     // Deleted on the site: nothing to tell anybody.
     if (missing.has(row.slug)) {
@@ -125,8 +144,8 @@ export async function notifyLivePets(env, { limit = 25 } = {}) {
       continue;
     }
     if (!live.has(row.slug)) continue;
-    if (notices >= MAX_NOTICES) continue;
-    notices += 1;
+    if (budget.notices >= MAX_NOTICES) continue;
+    budget.notices += 1;
 
     // Claimed first, so a second sweep starting while this one is slow finds nothing to take.
     const claimed = await db(cfg).update('pet_listings', `id=eq.${row.id}&status=eq.pending`, { status: 'notifying' });
@@ -178,5 +197,5 @@ export async function notifyLivePets(env, { limit = 25 } = {}) {
       out.failed += 1;
     }
   }
-  return out;
+  return true;
 }

@@ -15,14 +15,13 @@
 import { require_ } from '../lib/env.js';
 import { db } from '../lib/supabase.js';
 import { petResendNotice } from '../lib/petIntake.js';
+import { withPetSite } from '../lib/petSite.js';
 import { forwardPetListing } from './waha.js';
 
 const TENANT_COLUMNS = 'id,slug,name,status,waha_session,waha_status,billing_status,whatsapp_number';
 
 export async function sendPetResends(env, { limit = 3 } = {}) {
   const cfg = require_(env, 'supabaseUrl', 'serviceKey');
-  if (!cfg.petListingsUrl || !cfg.petListingsKey) return null;
-
   const pending = await db(cfg).select(
     'pet_resends',
     `status=eq.pending&select=id,tenant_id,chat_id,listing,photo_paths&order=created_at.asc&limit=${limit}`
@@ -44,8 +43,14 @@ export async function sendPetResends(env, { limit = 3 } = {}) {
         continue;
       }
 
+      const site = await withPetSite(cfg, tenant.id);
+      if (!site.petListingsUrl || !site.petListingsKey) {
+        await db(cfg).update('pet_resends', `id=eq.${row.id}`, { status: 'pending' }, { returning: false });
+        out.waiting += 1;
+        continue;
+      }
       const sent = await forwardPetListing(
-        cfg,
+        site,
         tenant,
         { session: tenant.waha_session, from: row.chat_id },
         {

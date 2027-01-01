@@ -3,6 +3,7 @@ import { db } from './supabase.js';
 import { postStatusJob } from '../routes/waha.js';
 import { sendStockAlerts } from '../routes/stockAlerts.js';
 import { runImport } from '../routes/imports.js';
+import { runSiteImport } from './siteImport.js';
 import { GiveUp } from './giveUp.js';
 
 // Work that happens after a save, kept in the jobs table (migration 0056).
@@ -18,6 +19,7 @@ import { GiveUp } from './giveUp.js';
 const HANDLERS = {
   'status.post': postStatusJob,
   'import.run': runImport,
+  'site.import': runSiteImport,
   'stock.alert': sendStockAlerts,
 };
 

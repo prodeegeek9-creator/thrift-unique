@@ -1,6 +1,7 @@
 import { require_, originOf, config } from '../lib/env.js';
 import { COLUMNS } from '../lib/columns.js';
 import { db } from '../lib/supabase.js';
+import { withPetSite } from '../lib/petSite.js';
 import { json } from '../lib/http.js';
 import { timingSafeEqual } from '../lib/paystack.js';
 import { requireMember, refuseMember, NotMember } from '../lib/member.js';
@@ -1271,8 +1272,9 @@ export async function announceSubmission(cfg, tenant, chat, submission) {
 // is filed here: no submission, no product, no payout.
 
 export async function petListingsOn(cfg, tenant) {
-  if (!cfg.petListingsUrl || !cfg.petListingsKey) return false;
-  return petStore(cfg, tenant);
+  if (!(await petStore(cfg, tenant))) return false;
+  const site = await withPetSite(cfg, tenant.id);
+  return Boolean(site.petListingsUrl && site.petListingsKey);
 }
 
 // The flag alone: a store that takes pets, whether or not the site is set up.
@@ -1296,6 +1298,7 @@ const PAUSED_QUIET_MS = 30 * 60_000;
 // and the conversation is left exactly as it was, so an answer they had
 // started is still there when they come back.
 async function petPaused(cfg, event, tenant, conversation) {
+  cfg = await withPetSite(cfg, tenant.id);
   const logged = await db(cfg).insert(
     'bot_messages',
     { tenant_id: tenant.id, chat_id: event.from, external_id: inboundId(event), direction: 'in', body: event.body ?? null, has_media: Boolean(event.hasMedia) },
@@ -1365,6 +1368,7 @@ async function callReceived(cfg, event) {
     return json({ ok: true, ignored: 'no store for this session' });
   }
   if (!(await petStore(cfg, tenant))) return json({ ok: true, ignored: 'this store takes its own calls' });
+  cfg = await withPetSite(cfg, tenant.id);
 
   // Only people the bot has dealt with are answered at all. A call from anybody
   // else is the owner's own business and is left alone.
@@ -1485,6 +1489,7 @@ async function withMedia(cfg, event) {
 }
 
 async function petIntake(cfg, event, tenant, conversation) {
+  cfg = await withPetSite(cfg, tenant.id);
   event = await withMedia(cfg, event);
   const phone = await phoneFor(cfg, event.session, event.from).catch(() => null);
   const ctx = {
