@@ -1,6 +1,7 @@
 import { require_, originOf } from './env.js';
 import { db } from './supabase.js';
 import { postStatusJob } from '../routes/waha.js';
+import { sendStockAlerts } from '../routes/stockAlerts.js';
 import { runImport } from '../routes/imports.js';
 import { GiveUp } from './giveUp.js';
 
@@ -17,6 +18,7 @@ import { GiveUp } from './giveUp.js';
 const HANDLERS = {
   'status.post': postStatusJob,
   'import.run': runImport,
+  'stock.alert': sendStockAlerts,
 };
 
 const BATCH = 5;

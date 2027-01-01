@@ -3,6 +3,7 @@ import { db } from '../lib/supabase.js';
 import { sign, verify } from '../lib/sign.js';
 import { byId, releaseEscrow } from '../lib/orders.js';
 import { json } from '../lib/http.js';
+import { itemName } from '../lib/stock.js';
 
 // How escrow actually releases.
 //
@@ -53,7 +54,7 @@ export async function getConfirmable(token, env) {
     escrow_status: order.escrow_status,
     confirm_deadline: order.confirm_deadline,
     already_confirmed: Boolean(order.confirmed_at),
-    product: product ?? null,
+    product: product ? { ...product, title: itemName(product.title, order) } : null,
     seller: tenant?.name ?? null,
   });
 }
