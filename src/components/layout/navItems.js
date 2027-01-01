@@ -10,8 +10,8 @@ import { CHANNELS } from '../../lib/features.js';
 // upsell surface — hiding them would remove the only place most sellers will
 // ever learn the higher tiers exist.
 //
-// The badge text is not stored here. It comes from FLAG_MIN_TIER via
-// badgeFor(), so a flag that moves between tiers moves in one file.
+// The badge text is not stored here. It comes from the plans themselves, via
+// badgeFor().
 
 export const MAIN_NAV = [
   { to: '/dashboard', icon: 'overview', label: 'Overview', end: true },
@@ -25,12 +25,17 @@ export const MAIN_NAV = [
   { to: '/dashboard/disputes', icon: 'disputes', label: 'Disputes', flag: 'disputes' },
   { to: '/dashboard/analytics', icon: 'analytics', label: 'Analytics', flag: 'analytics' },
   { to: '/dashboard/team', icon: 'team', label: 'Team', flag: 'team' },
+  { to: '/dashboard/activity', icon: 'activity', label: 'Activity', managers: true },
 ];
 
 // MAIN_NAV for this store: without the review queue for a brand store. A store
 // that never said which it is keeps it, since most stores here are thrift.
+// What only owners and managers can open is left out for staff.
 export function mainNavFor(tenant) {
-  return MAIN_NAV.filter((item) => !(item.consignment && tenant?.store_type === 'brand'));
+  return MAIN_NAV.filter(
+    (item) =>
+      !(item.consignment && tenant?.store_type === 'brand') && !(item.managers && !['owner', 'manager'].includes(tenant?.role))
+  );
 }
 
 // The Channels group. One row per channel, each showing its own connection

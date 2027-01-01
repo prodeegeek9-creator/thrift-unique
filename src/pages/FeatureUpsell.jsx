@@ -4,7 +4,7 @@ import { useTenant } from '../lib/TenantContext.jsx';
 import { recordLocked } from '../lib/billing.js';
 import Icon from '../components/ui/Icon.jsx';
 import TierBadge from '../components/ui/TierBadge.jsx';
-import { minTierFor } from '../lib/features.js';
+import { planForFeature } from '../lib/features.js';
 
 // What a locked route renders instead of redirecting.
 //
@@ -51,7 +51,7 @@ const COPY = {
   publish_tiktok: {
     soon: true,
     title: 'Reach TikTok too',
-    body: 'Listings posted straight to your TikTok business account alongside everything else. Available on Business.',
+    body: 'Listings posted straight to your TikTok business account alongside everything else.',
   },
   catalog_sync: {
     soon: true,
@@ -69,8 +69,6 @@ const COPY = {
   },
 };
 
-const TIER_NAME = { growth: 'Growth', business: 'Business' };
-
 export default function FeatureUpsell({ flag, title, body }) {
   const copy = COPY[flag] ?? {};
   const heading = title ?? copy.title ?? 'Not included on your plan';
@@ -79,14 +77,14 @@ export default function FeatureUpsell({ flag, title, body }) {
     copy.body ??
     'This feature is part of a higher plan. Take a look at what else comes with it.';
 
-  const min = flag ? minTierFor(flag) : null;
+  const plan = flag ? planForFeature(flag) : null;
   const { tenant } = useTenant();
 
   // Remembered for the upgrade nudges (worker/lib/nudges.js): somebody who
   // came looking for this is the best person to tell about it.
   useEffect(() => {
-    if (tenant?.id && flag && min) recordLocked(tenant.id, flag);
-  }, [tenant?.id, flag, min]);
+    if (tenant?.id && flag && plan) recordLocked(tenant.id, flag);
+  }, [tenant?.id, flag, plan]);
 
   return (
     <div className="mx-auto max-w-xl py-8">
@@ -98,9 +96,9 @@ export default function FeatureUpsell({ flag, title, body }) {
           <h1 className="mt-4 font-display text-xl font-semibold text-white">
             {heading}
           </h1>
-          {min ? (
+          {plan ? (
             <p className="mt-2 text-sm text-white/60">
-              Included on {TIER_NAME[min] ?? min}
+              Included on {plan.name}
             </p>
           ) : null}
         </div>
@@ -109,21 +107,21 @@ export default function FeatureUpsell({ flag, title, body }) {
           <p className="text-sm leading-relaxed text-text">{text}</p>
           {copy.soon ? (
             <p className="mt-3 rounded-lg bg-amber-lt px-3 py-2 text-xs text-amber">
-              Coming soon. It switches on for {TIER_NAME[min] ?? 'this plan'} stores as soon as it's ready.
+              Coming soon. It switches on for {plan?.name ?? 'your'} stores as soon as it's ready.
             </p>
           ) : null}
 
-          {min ? (
+          {plan ? (
             <>
               <div className="mt-5 flex items-center justify-center gap-2">
                 <span className="text-xs text-muted">Unlocks with</span>
                 <TierBadge flag={flag} />
               </div>
               <Link
-                to={`/dashboard/billing?plan=${min}`}
+                to={`/dashboard/billing?plan=${plan.id}`}
                 className="mt-5 inline-block rounded-pill bg-green px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90"
               >
-                See {TIER_NAME[min] ?? min} plan
+                See {plan.name} plan
               </Link>
               <p className="mt-3">
                 <Link to="/dashboard" className="text-xs text-muted hover:text-ink">

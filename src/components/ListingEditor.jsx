@@ -4,11 +4,12 @@ import Icon from './ui/Icon.jsx';
 import { useToast } from '../lib/ToastContext.jsx';
 import {
   archiveListing,
-  createListing,
+  fetchLastTemplate,
   fetchListing,
+  fetchTemplates,
   markSold,
   postListingToStatus,
-  updateListing,
+  saveListing,
 } from '../lib/products.js';
 import { useTenant } from '../lib/TenantContext.jsx';
 import { uploadListingPhoto } from '../lib/uploads.js';
@@ -16,14 +17,20 @@ import { imageUrl } from '../lib/images.js';
 import { formatNaira, parseNaira } from '../lib/money.js';
 import { keys, tenantScope } from '../lib/queryKeys.js';
 import { createPaymentLink } from '../lib/checkout.js';
+import { checkAttributes } from '../../shared/templates.js';
+import TemplateFields from './TemplateFields.jsx';
 
 // Adding or editing a listing from the dashboard.
 //
 // WhatsApp stays the quick way in; this is for somebody at a desk, with the
-// photos already on their laptop, or fixing a typo in a price. Same fields as
-// the bot collects, plus a description, which is easier to type here.
+// photos already on their laptop, or fixing a typo in a price.
+//
+// What it asks depends on the kind of item (its template, edited in the admin
+// console): a car has a year and a mileage, a jacket has neither.
 
 export const MAX_PHOTOS = 4;
+// As much as products.price holds.
+const MAX_PRICE = 9_999_999_999;
 
 const CONDITIONS = [
   { value: 'brand_new', label: 'Brand new' },
@@ -40,6 +47,8 @@ const EMPTY = {
   description: '',
   allowNegotiation: false,
   images: [],
+  templateId: null,
+  attributes: {},
 };
 
 // listingId null → a new listing.
@@ -71,8 +80,31 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
       description: existing.description ?? '',
       allowNegotiation: Boolean(existing.allow_negotiation),
       images: existing.images ?? [],
+      templateId: existing.template_id ?? null,
+      attributes: existing.attributes ?? {},
     });
   }, [existing]);
+
+  const { data: templates } = useQuery({
+    queryKey: keys.templates(tenantId),
+    queryFn: fetchTemplates,
+    enabled: Boolean(tenantId),
+  });
+  const { data: last, isFetched: lastKnown } = useQuery({
+    queryKey: [...keys.templates(tenantId), 'last'],
+    queryFn: () => fetchLastTemplate(tenantId),
+    enabled: Boolean(tenantId && !listingId),
+  });
+  // One switched off since is still offered on a listing that has it.
+  const choices = (templates ?? []).filter((t) => t.active || t.id === existing?.template_id);
+  const template = choices.find((t) => t.id === form.templateId) ?? null;
+
+  // A new listing starts as the kind this store listed last.
+  useEffect(() => {
+    if (listingId || !templates || !lastKnown) return;
+    const first = templates.find((t) => t.active && t.id === last) ?? templates.find((t) => t.active);
+    setForm((f) => (f.templateId || !first ? f : { ...f, templateId: first.id }));
+  }, [listingId, templates, last, lastKnown]);
 
   // Escape closes, as everywhere else a sheet like this appears.
   useEffect(() => {
@@ -90,35 +122,34 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
 
   const save = useMutation({
     mutationFn: async () => {
-      const price = parseNaira(form.price);
       const fields = {
-        title: form.title.trim().replace(/\s+/g, ' ').slice(0, 120),
-        price,
+        title: form.title,
+        price: parseNaira(form.price, MAX_PRICE),
         condition: form.condition,
-        description: form.description.trim() || null,
+        description: form.description,
         images: form.images,
+        template_id: template?.id ?? null,
+        attributes: form.attributes,
+        allow_negotiation: form.allowNegotiation,
       };
       const quantity = Number(form.quantity);
       if (listingId) {
-        await updateListing(tenantId, listingId, {
+        await saveListing(tenantId, {
+          id: listingId,
           ...fields,
-          // Only when it was changed here: one may have sold while this was open.
-          ...(live && quantity !== existing.quantity_available ? { quantity_available: quantity } : {}),
-          allow_negotiation: form.allowNegotiation,
+          // Only when it was changed here, and from what: one may have sold
+          // while this was open.
+          ...(live && quantity !== existing.quantity_available
+            ? { quantity, expect_quantity: existing.quantity_available }
+            : {}),
         });
         return 'Listing updated';
       }
 
-      const created = await createListing(tenantId, { ...fields, quantity, allowNegotiation: form.allowNegotiation });
-      if (!(alsoPost && canPost)) return 'Listing added';
-      // The listing exists either way; a Status post that fails is reported,
-      // not treated as the save failing.
-      try {
-        await postListingToStatus(tenantId, created.id);
-        return 'Listing added and posted to your Status';
-      } catch (err) {
-        return `Listing added. Status post didn't go out: ${err.message}`;
-      }
+      // The Status post goes out by itself after this, and is tried again if
+      // WhatsApp refuses it; the listing's WhatsApp icon shows how it went.
+      const saved = await saveListing(tenantId, { ...fields, quantity, post_status: alsoPost && canPost });
+      return saved.posting ? 'Listing added. Posting it to your Status now' : 'Listing added';
     },
     onSuccess: (message) => done(message),
     onError: failed,
@@ -168,15 +199,18 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
     e.preventDefault();
     setError(null);
     if (!form.title.trim()) return setError('Give the item a name.');
-    if (parseNaira(form.price) == null) return setError('Enter a price, e.g. 35000 or 35k.');
+    if (parseNaira(form.price, MAX_PRICE) == null) return setError('Enter a price, e.g. 35000 or 35k.');
     if (hasStock && !/^[1-9]\d{0,3}$/.test(form.quantity.trim())) return setError('Enter how many you have, e.g. 1.');
     if (!form.images.length) return setError('Add at least one photo.');
     if (uploading) return setError('Wait for the photos to finish uploading.');
+    const problem = template ? checkAttributes(template.fields, form.attributes).problems[0] : null;
+    if (problem) return setError(problem.message);
     save.mutate();
   }
 
   const busy = save.isPending || sold.isPending || remove.isPending || post.isPending;
-  const price = parseNaira(form.price);
+  const price = parseNaira(form.price, MAX_PRICE);
+  const usesCondition = !template || template.uses_condition;
   const live = existing?.status === 'active';
   // A sold or removed listing has no stock to set.
   const hasStock = !listingId || live;
@@ -210,6 +244,24 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
           <div className="mt-4 h-64 animate-pulse rounded-card bg-surface-2" />
         ) : (
           <>
+            {choices.length > 1 ? (
+              <Field label="What are you selling?">
+                <select
+                  value={form.templateId ?? ''}
+                  onChange={(e) => setForm((f) => ({ ...f, templateId: e.target.value || null }))}
+                  className={INPUT}
+                >
+                  {/* Listed on WhatsApp, or before there were kinds. */}
+                  {form.templateId ? null : <option value="">Not set</option>}
+                  {choices.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ) : null}
+
             <div className="mt-4">
               <span className="mb-1 block text-xs font-medium text-muted">
                 Photos ({form.images.length}/{MAX_PHOTOS})
@@ -273,12 +325,12 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
                 value={form.title}
                 maxLength={120}
                 onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-                placeholder="Brown leather jacket"
+                placeholder={template?.title_example ?? 'Brown leather jacket'}
                 className={INPUT}
               />
             </Field>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className={usesCondition ? 'grid grid-cols-2 gap-3' : ''}>
               <Field label="Price" hint={price != null ? formatNaira(price) : 'e.g. 35000 or 35k'}>
                 <input
                   inputMode="decimal"
@@ -288,20 +340,32 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
                   className={INPUT}
                 />
               </Field>
-              <Field label="Condition">
-                <select
-                  value={form.condition}
-                  onChange={(e) => setForm((f) => ({ ...f, condition: e.target.value }))}
-                  className={INPUT}
-                >
-                  {CONDITIONS.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
+              {usesCondition ? (
+                <Field label="Condition">
+                  <select
+                    value={form.condition}
+                    onChange={(e) => setForm((f) => ({ ...f, condition: e.target.value }))}
+                    className={INPUT}
+                  >
+                    {CONDITIONS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              ) : null}
             </div>
+
+            {template ? (
+              <TemplateFields
+                key={template.id}
+                tenantId={tenantId}
+                fields={template.fields}
+                values={form.attributes}
+                onChange={(key, value) => setForm((f) => ({ ...f, attributes: { ...f.attributes, [key]: value } }))}
+              />
+            ) : null}
 
             {hasStock ? (
               <Field label="How many do you have?" hint="Goes down by one with each sale. The listing comes off sale at zero.">
@@ -321,7 +385,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
                 value={form.description}
                 maxLength={2000}
                 onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-                placeholder="Size, colour, measurements, any flaws…"
+                placeholder={usesCondition ? 'Size, colour, measurements, any flaws…' : 'Anything else a buyer should know'}
                 className={INPUT}
               />
             </Field>
@@ -507,10 +571,10 @@ function PaymentLink({ tenantId, listingId, listedPrice }) {
   );
 }
 
-const INPUT =
+export const INPUT =
   'w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-green/40';
 
-function Field({ label, hint, children }) {
+export function Field({ label, hint, children }) {
   return (
     <label className="mt-3 block">
       <span className="mb-1 block text-xs font-medium text-muted">{label}</span>

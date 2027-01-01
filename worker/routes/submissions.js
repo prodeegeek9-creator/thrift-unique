@@ -5,6 +5,8 @@ import { json } from '../lib/http.js';
 import { requireMember, refuseMember, NotMember } from '../lib/member.js';
 import { parsePrice } from '../lib/bot.js';
 import { approvedSellerMessage, declinedSellerMessage, paidConsignorMessage } from '../lib/intake.js';
+import { saveListing } from '../lib/saveListing.js';
+import { refusalIn } from '../lib/limits.js';
 import { postToStatus, say, setConversation } from './waha.js';
 import { SAY as BANK_SAY, applyChange, accountFor } from '../lib/consignorBank.js';
 
@@ -92,15 +94,14 @@ async function approve(cfg, member, tenant, submission, body) {
 
   let product;
   try {
-    product = await db(cfg).insert('products', {
-      tenant_id: tenant.id,
+    product = await saveListing(cfg, tenant.id, {
       title: submission.title,
       price,
       condition: submission.condition,
       images: submission.images ?? [],
       status: 'active',
       quantity_available: 1,
-    });
+    }, { actor: member.userId });
   } catch (err) {
     // Put it back in the queue rather than leave it approved with nothing
     // behind it.
@@ -113,6 +114,8 @@ async function approve(cfg, member, tenant, submission, body) {
         { returning: false }
       )
       .catch(() => {});
+    const refused = refusalIn(err);
+    if (refused) return json({ error: refused.message }, 409);
     return json({ error: 'Could not create the listing. Try again.' }, 502);
   }
 

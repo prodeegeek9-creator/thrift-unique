@@ -13,7 +13,6 @@ import {
   signupStep,
   termsMessage,
   savedMessage,
-  COMMISSION,
   CATEGORIES,
   approvedMessage,
   MAX_BUSINESS_NAME,
@@ -519,7 +518,7 @@ test('an answer that is not one of the options asks again', () => {
   assert.equal(signupStep({ state: 'type' }, { body: '3' }).state, 'type');
   assert.equal(signupStep({ state: 'category' }, { body: `${CATEGORIES.length + 1}` }).state, 'category');
   assert.equal(signupStep({ state: 'plan' }, { body: 'premium' }).state, 'plan');
-  assert.equal(signupStep({ state: 'email' }, { body: 'not an email' }).state, 'email');
+  assert.equal(signupStep({ state: 'email', tier: 'growth' }, { body: 'not an email' }).state, 'email');
 });
 
 test('no store opens without a yes to the terms', () => {
@@ -544,7 +543,6 @@ test('the terms name the rate and payout of the chosen plan', () => {
   assert.match(termsMessage('business'), /until we agree a different rate/);
   for (const tier of ['starter', 'growth', 'business']) {
     assert.match(termsMessage(tier), /directly from a buyer/);
-    assert.equal(typeof COMMISSION[tier], 'number');
   }
 });
 

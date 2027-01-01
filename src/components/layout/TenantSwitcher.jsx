@@ -2,12 +2,6 @@ import { useState } from 'react';
 import Icon from '../ui/Icon.jsx';
 import { useTenant } from '../../lib/TenantContext.jsx';
 
-const TIER_LABEL = {
-  starter: 'Starter Plan',
-  growth: 'Growth Plan',
-  business: 'Business Plan',
-};
-
 // Which store you are looking at, and — for the majority who only have one —
 // a reminder of which plan is paying for it. Renders as a static row rather
 // than a menu when there is nothing to switch to, because a dropdown with one
@@ -57,7 +51,7 @@ export default function TenantSwitcher() {
             {tenant.name}
           </span>
           <span className="block truncate text-[11px] text-white/50">
-            {TIER_LABEL[tenant.tier] ?? tenant.tier}
+            {tenant.plan_name} Plan
           </span>
         </span>
         {switchable ? (

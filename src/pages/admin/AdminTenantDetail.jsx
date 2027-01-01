@@ -5,7 +5,7 @@ import Icon from '../../components/ui/Icon.jsx';
 import StatTile from '../../components/ui/StatTile.jsx';
 import { useToast } from '../../lib/ToastContext.jsx';
 import {
-  DEFAULT_COMMISSION,
+  fetchPlans,
   fetchTenant,
   setDetails,
   setFlag,
@@ -16,9 +16,8 @@ import {
   recordPlanPayment,
   newMemberLink,
 } from '../../lib/admin.js';
-import { PLAN_PRICES } from '../../lib/billing.js';
+import { AddonsCard, LimitsCard } from './StoreExtras.jsx';
 import { payoutStatusLabel } from '../../lib/payouts.js';
-import { FLAG_MIN_TIER } from '../../lib/features.js';
 import { formatNaira } from '../../lib/money.js';
 import { dateOnly, relative } from '../../lib/time.js';
 import { imageUrl } from '../../lib/images.js';
@@ -36,6 +35,9 @@ export default function AdminTenantDetail({ operator }) {
     queryFn: () => fetchTenant(tenantId),
   });
 
+  const { data: catalog } = useQuery({ queryKey: ['admin', 'plans'], queryFn: fetchPlans });
+  const planName = (id) => catalog?.plans.find((p) => p.id === id)?.name ?? id;
+
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['admin', 'tenant', tenantId] });
     qc.invalidateQueries({ queryKey: ['admin', 'tenants'] });
@@ -45,7 +47,7 @@ export default function AdminTenantDetail({ operator }) {
   const flagMutation = useMutation({
     mutationFn: ({ flag, enabled }) => setFlag(tenantId, flag, enabled),
     onSuccess: (_, v) => {
-      toast(`${v.flag} ${v.enabled ? 'on' : 'off'}`, 'success');
+      toast(v.enabled == null ? 'Back to what the plan says' : `Switched ${v.enabled ? 'on' : 'off'} for this store`, 'success');
       invalidate();
     },
     onError: (e) => toast(e.message, 'error'),
@@ -76,7 +78,8 @@ export default function AdminTenantDetail({ operator }) {
     return <p className="card p-8 text-center text-sm text-muted">No such store.</p>;
   }
 
-  const { tenant, signup, owner, flags, members, stats, listings, submissions, payoutAccount, payouts, billing } = data;
+  const { tenant, signup, owner, flags, members, stats, listings, submissions, payoutAccount, payouts, billing, entitlements } = data;
+  const extras = { tenant, entitlements, isOwner, onSaved: invalidate };
   const pending = tenant.status === 'onboarding';
 
   return (
@@ -90,7 +93,7 @@ export default function AdminTenantDetail({ operator }) {
         <div>
           <h1 className="font-display text-xl font-semibold text-ink">{tenant.name}</h1>
           <p className="text-sm text-muted">
-            /{tenant.slug} · {tenant.tier} · joined {dateOnly(tenant.created_at)}
+            /{tenant.slug} · {planName(tenant.tier)} · joined {dateOnly(tenant.created_at)}
           </p>
         </div>
 
@@ -158,7 +161,7 @@ export default function AdminTenantDetail({ operator }) {
             ) : null}
             {signup?.created_at ? ` on ${dateOnly(signup.created_at)}` : ''}.
             {' '}They accepted the {tenant.disclaimer_version ?? 'commission'} terms for the{' '}
-            <span className="font-medium capitalize">{tenant.tier}</span> plan and can already list
+            <span className="font-medium">{planName(tenant.tier)}</span> plan and can already list
             items; nothing is public until you approve. Approving creates their login and sends them
             the link on WhatsApp.
           </p>
@@ -176,27 +179,42 @@ export default function AdminTenantDetail({ operator }) {
 
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         <section className="card p-4">
-          <h2 className="text-sm font-semibold text-ink">Feature flags</h2>
+          <h2 className="text-sm font-semibold text-ink">Features</h2>
           <p className="mt-0.5 text-xs text-muted">
-            An override here beats the plan, in both directions — that is why
-            flags are rows rather than derived from the tier.
+            From the store's plan and add-ons. One you switch here stays that way for this store, whatever plan it
+            moves to, until you hand it back to the plan.
           </p>
 
           <div className="mt-3 space-y-1">
-            {Object.keys(FLAG_MIN_TIER).map((flag) => {
+            {(catalog?.features ?? []).map(({ key: flag, name, status: built }) => {
               const row = flags.find((f) => f.flag === flag);
               const on = Boolean(row?.enabled);
               return (
                 <div key={flag} className="flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-surface-2">
-                  <span className="flex-1 text-[13px] text-text">{flag}</span>
-                  <span className="text-[10px] uppercase tracking-wider text-muted">
-                    {FLAG_MIN_TIER[flag]}
+                  <span className="flex-1 text-[13px] text-text">
+                    {name}
+                    {built === 'soon' ? <span className="text-[11px] text-muted"> · not built yet</span> : null}
                   </span>
+                  {row?.source === 'addon' ? <span className="text-[11px] text-muted">add-on</span> : null}
+                  {row?.source === 'override' ? (
+                    isOwner ? (
+                      <button
+                        type="button"
+                        disabled={flagMutation.isPending}
+                        onClick={() => flagMutation.mutate({ flag, enabled: null })}
+                        className="text-[11px] font-semibold text-amber underline"
+                      >
+                        Set by hand · undo
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-amber">Set by hand</span>
+                    )
+                  ) : null}
                   <button
                     type="button"
                     disabled={!isOwner || flagMutation.isPending}
                     onClick={() => flagMutation.mutate({ flag, enabled: !on })}
-                    aria-label={`${flag}: ${on ? 'on' : 'off'}`}
+                    aria-label={`${name}: ${on ? 'on' : 'off'}`}
                     className={`h-5 w-9 shrink-0 rounded-pill p-0.5 transition-colors disabled:opacity-50 ${
                       on ? 'bg-green' : 'bg-line'
                     }`}
@@ -220,8 +238,10 @@ export default function AdminTenantDetail({ operator }) {
         </section>
 
         <div className="space-y-4">
-          <PlanCard tenant={tenant} isOwner={isOwner} onSaved={invalidate} />
+          <PlanCard tenant={tenant} plans={catalog?.plans ?? []} isOwner={isOwner} onSaved={invalidate} />
           <BillingCard tenant={tenant} billing={billing} isOwner={isOwner} onSaved={invalidate} />
+          <AddonsCard {...extras} catalog={catalog} />
+          <LimitsCard {...extras} />
           <DetailsCard tenant={tenant} isOwner={isOwner} onSaved={invalidate} />
           <TeamCard tenant={tenant} members={members} isOwner={isOwner} />
         </div>
@@ -239,8 +259,6 @@ export default function AdminTenantDetail({ operator }) {
     </div>
   );
 }
-
-const TIERS = ['starter', 'growth', 'business'];
 
 // What the store is on and what it pays. Owner-level, like everything that
 // changes what a tenant is charged.
@@ -305,7 +323,7 @@ function BillingCard({ tenant, billing, isOwner, onSaved }) {
   );
 }
 
-function PlanCard({ tenant, isOwner, onSaved }) {
+function PlanCard({ tenant, plans, isOwner, onSaved }) {
   const toast = useToast();
   const [tier, setTier] = useState(tenant.tier);
   const [pct, setPct] = useState(String(Number(tenant.commission_pct)));
@@ -321,7 +339,7 @@ function PlanCard({ tenant, isOwner, onSaved }) {
   const save = useMutation({
     mutationFn: () => setPlan(tenant.id, tier, Number(pct), fee.trim() === '' ? null : Number(fee)),
     onSuccess: () => {
-      toast('Plan updated. Features now match it.', 'success');
+      toast('Plan updated, and its features with it.', 'success');
       onSaved();
     },
     onError: (e) => toast(e.message, 'error'),
@@ -330,6 +348,8 @@ function PlanCard({ tenant, isOwner, onSaved }) {
   const currentFee = tenant.plan_price == null ? '' : String(Number(tenant.plan_price));
   const changed =
     tier !== tenant.tier || Number(pct) !== Number(tenant.commission_pct) || fee.trim() !== currentFee;
+
+  const plan = plans.find((p) => p.id === tier);
 
   return (
     <section className="card p-4">
@@ -344,13 +364,14 @@ function PlanCard({ tenant, isOwner, onSaved }) {
                 onChange={(e) => {
                   setTier(e.target.value);
                   // The plan's standard rate, as a starting point.
-                  setPct(String(DEFAULT_COMMISSION[e.target.value] ?? pct));
+                  setPct(String(Number(plans.find((p) => p.id === e.target.value)?.commission_pct ?? pct)));
                 }}
                 className={FIELD}
               >
-                {TIERS.map((t) => (
-                  <option key={t} value={t}>
-                    {t[0].toUpperCase() + t.slice(1)}
+                {plans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                    {p.on_sale ? '' : ' (not on sale)'}
                   </option>
                 ))}
               </select>
@@ -371,13 +392,13 @@ function PlanCard({ tenant, isOwner, onSaved }) {
               inputMode="numeric"
               value={fee}
               onChange={(e) => setFee(e.target.value.replace(/[^0-9]/g, ''))}
-              placeholder={`${PLAN_PRICES[tier] ?? ''} (plan price)`}
+              placeholder={plan?.price == null ? 'No plan price: enter one' : `${Number(plan.price)} (plan price)`}
               className={FIELD}
             />
             <span className="mt-1 block text-[11px] text-muted">Blank for the plan's price; 0 for free.</span>
           </label>
           <p className="mt-2 text-[11px] text-muted">
-            Saving switches the store's features to the plan's. Adjust feature flags after if needed.
+            Saving switches the store's features to the plan's. Add-ons and anything set by hand stay.
           </p>
           <button
             type="button"
@@ -390,7 +411,7 @@ function PlanCard({ tenant, isOwner, onSaved }) {
         </>
       ) : (
         <dl className="mt-2 space-y-1 text-sm">
-          <Row label="Plan" value={tenant.tier} />
+          <Row label="Plan" value={plan?.name ?? tenant.tier} plain />
           <Row label="Commission" value={Number(tenant.commission_pct) > 0 ? `${tenant.commission_pct}%` : 'None'} />
         </dl>
       )}

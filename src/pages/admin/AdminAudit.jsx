@@ -4,6 +4,19 @@ import EmptyState, { LoadingRows } from '../../components/ui/EmptyState.jsx';
 import { fetchAudit, AUDIT_LABELS } from '../../lib/admin.js';
 import { dateTime } from '../../lib/time.js';
 
+const say = (v) => (v == null ? 'none' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+// An edit is stored as the whole thing before and after; what reads is what
+// differs.
+function detailOf({ detail }) {
+  const { from, to, ...rest } = detail ?? {};
+  if (!to || typeof to !== 'object') return detail ?? {};
+  if (!from) return { ...rest, ...to };
+  const changed = Object.keys(to).filter((k) => !same(from[k], to[k]));
+  return { ...rest, ...Object.fromEntries(changed.map((k) => [k, `${say(from[k])} → ${say(to[k])}`])) };
+}
+
 // Read-only, and that is enforced at the database rather than here: the
 // operator_audit table has a trigger that rejects UPDATE and DELETE outright,
 // even under the service key. A record that can be tidied afterwards is not
@@ -40,13 +53,13 @@ export default function AdminAudit() {
                     {e.subject ? <span className="text-muted"> · {e.subject}</span> : null}
                   </p>
 
-                  {Object.keys(e.detail ?? {}).length ? (
+                  {Object.keys(detailOf(e)).length ? (
                     <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
-                      {Object.entries(e.detail).map(([k, v]) =>
+                      {Object.entries(detailOf(e)).map(([k, v]) =>
                         v == null ? null : (
-                          <div key={k} className="flex gap-1 text-[11px]">
+                          <div key={k} className="flex min-w-0 gap-1 text-[11px]">
                             <dt className="text-muted">{k}:</dt>
-                            <dd className="text-text">{String(v)}</dd>
+                            <dd className="min-w-0 break-words text-text">{say(v)}</dd>
                           </div>
                         )
                       )}

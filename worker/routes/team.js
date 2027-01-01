@@ -3,6 +3,8 @@ import { db } from '../lib/supabase.js';
 import { json } from '../lib/http.js';
 import { requireMember, refuseMember, NotMember } from '../lib/member.js';
 import { EMAIL, generateInvite } from '../lib/accounts.js';
+import { planForFeature } from '../lib/plans.js';
+import { entitlements, refusalIn } from '../lib/limits.js';
 
 // Adding a colleague to a store.
 //
@@ -55,21 +57,26 @@ async function invite(request, env) {
   if (!EMAIL.test(email)) return json({ error: "That doesn't look like an email address." }, 400);
   if (!ROLES.includes(role)) return json({ error: 'Pick a role.' }, 400);
 
-  // The Team screen is a Business-tier feature. The UI hides it behind the
-  // same flag, but the UI hiding something is not the same as the server
-  // refusing it — see the note at the top of src/lib/features.js.
+  // The UI hides the Team screen behind the same flag, but the UI hiding
+  // something is not the same as the server refusing it.
   const flag = await db(cfg).one(
     'tenant_features',
     `tenant_id=eq.${member.tenantId}&flag=eq.team&select=enabled`
   );
   if (!flag?.enabled) {
-    return json({ error: 'Adding staff is part of the Business plan.' }, 403);
+    const plan = planForFeature('team');
+    return json({ error: plan ? `Adding staff is part of the ${plan.name} plan.` : "Adding staff isn't part of your plan." }, 403);
   }
 
   // Does this person already have an account? Two quite different outcomes,
   // and the seller should be told which one happened.
   const existingId = await db(cfg).rpc('user_id_for_email', { addr: email });
   const userId = typeof existingId === 'string' ? existingId : null;
+
+  // Asked before an account is made for somebody new; the database refuses a
+  // place beyond the limit either way (migration 0056).
+  const places = (await entitlements(cfg, member.tenantId))?.limits?.find((l) => l.meter === 'team_members');
+  const full = places?.allowance != null && places.used >= places.allowance;
 
   if (userId) {
     const already = await db(cfg).one(
@@ -80,13 +87,22 @@ async function invite(request, env) {
       return json({ error: 'They are already on this team.', role: already.role }, 409);
     }
 
-    await addMember(cfg, member, { userId, email, name, role, accepted: true });
+    if (full) return json({ error: fullMessage(places.allowance) }, 409);
+    try {
+      await addMember(cfg, member, { userId, email, name, role, accepted: true });
+    } catch (err) {
+      const refused = refusalIn(err);
+      if (refused) return json({ error: refused.message }, 409);
+      throw err;
+    }
 
     // No link: they already have a password and can simply sign in. Sending
     // an invite link to an existing account would be an extra step that
     // achieves nothing.
     return json({ status: 'added', email, role, link: null });
   }
+
+  if (full) return json({ error: fullMessage(places.allowance) }, 409);
 
   let created;
   try {
@@ -104,16 +120,19 @@ async function invite(request, env) {
     return json({ error: 'Could not create an invitation just now. Try again shortly.' }, 502);
   }
 
-  await addMember(cfg, member, {
-    userId: created.userId,
-    email,
-    name,
-    role,
-    accepted: false,
-  });
+  try {
+    await addMember(cfg, member, { userId: created.userId, email, name, role, accepted: false });
+  } catch (err) {
+    const refused = refusalIn(err);
+    if (refused) return json({ error: refused.message }, 409);
+    throw err;
+  }
 
   return json({ status: 'invited', email, role, link: created.link });
 }
+
+const fullMessage = (n) =>
+  `Your plan's limit for team members is ${n}. Remove someone, or move to a bigger plan.`;
 
 async function addMember(cfg, actor, { userId, email, name, role, accepted }) {
   const now = new Date().toISOString();

@@ -36,6 +36,10 @@ export const keys = {
   usage: (t) => ['tenant', t, 'usage'],
   billingSummary: (t) => ['tenant', t, 'billing-summary'],
 
+  entitlements: (t) => ['tenant', t, 'entitlements'],
+  activity: (t) => ['tenant', t, 'activity'],
+  templates: (t) => ['tenant', t, 'templates'],
+
   staff: (t) => ['tenant', t, 'staff'],
   photoSettings: (t) => ['tenant', t, 'photo-settings'],
   channels: (t) => ['tenant', t, 'channels'],

@@ -6,6 +6,7 @@ import BrandMark from '../../components/ui/BrandMark.jsx';
 import LogoLoader from '../../components/ui/LogoLoader.jsx';
 import SiteFooter from '../../components/layout/SiteFooter.jsx';
 import { firstImage, imageUrl } from '../../lib/images.js';
+import { showAttribute } from '../../../shared/templates.js';
 import { fetchPublicStore } from '../../lib/tenants.js';
 import { checkoutEnabled } from '../../lib/checkout.js';
 import CheckoutForm from '../../components/CheckoutForm.jsx';
@@ -131,9 +132,11 @@ export default function Product() {
         <p className="mt-1 text-2xl font-semibold text-ink">
           {formatNaira(product.price)}
         </p>
-        <p className="mt-1 text-sm text-muted">
-          {CONDITION[product.condition] ?? product.condition}
-        </p>
+        {product.condition ? (
+          <p className="mt-1 text-sm text-muted">{CONDITION[product.condition] ?? product.condition}</p>
+        ) : null}
+
+        <Details fields={product.fields ?? []} attributes={product.attributes ?? {}} />
 
         {product.description ? (
           <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-text">
@@ -246,5 +249,35 @@ function Frame({ children, wide = false }) {
       </div>
       <SiteFooter compact />
     </div>
+  );
+}
+
+// The answers to what this kind of listing asks for (its template): a car's
+// make, year and mileage. Extra photos go last, full width.
+function Details({ fields, attributes }) {
+  const shown = fields.filter((f) => f.type !== 'image' && showAttribute(f, attributes[f.key]) != null);
+  const photos = fields.filter((f) => f.type === 'image' && attributes[f.key]);
+  if (!shown.length && !photos.length) return null;
+  return (
+    <>
+      {shown.length ? (
+        <dl className="mt-4 divide-y divide-line rounded-card border border-line text-sm">
+          {shown.map((f) => (
+            <div key={f.key} className={f.type === 'long_text' ? 'px-3 py-2' : 'flex justify-between gap-4 px-3 py-2'}>
+              <dt className="shrink-0 text-muted">{f.label}</dt>
+              <dd className={`break-words text-ink ${f.type === 'long_text' ? 'mt-0.5 whitespace-pre-line' : 'min-w-0 text-right'}`}>
+                {showAttribute(f, attributes[f.key])}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {photos.map((f) => (
+        <figure key={f.key} className="mt-4">
+          <figcaption className="mb-1 text-xs text-muted">{f.label}</figcaption>
+          <img src={imageUrl(attributes[f.key])} alt={f.label} loading="lazy" className="w-full rounded-card" />
+        </figure>
+      ))}
+    </>
   );
 }

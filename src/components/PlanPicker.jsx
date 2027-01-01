@@ -4,19 +4,18 @@ import { useSearchParams } from 'react-router-dom';
 import { useToast } from '../lib/ToastContext.jsx';
 import { useTenant } from '../lib/TenantContext.jsx';
 import { fetchBillingSummary, changePlan } from '../lib/billing.js';
+import { planName } from '../lib/features.js';
 import { formatNaira } from '../lib/money.js';
 import { dateOnly } from '../lib/time.js';
 import { keys } from '../lib/queryKeys.js';
 
-// The three plans side by side, with what moving to each would do right now:
+// The plans on sale side by side, with what moving to each would do right now:
 // upgrade straight away (paying the difference for the rest of this month),
 // or move down when the paid month ends. The Worker works out every quote
 // (worker/lib/planChange.js); this only shows them and asks.
 //
 // /dashboard/billing?plan=growth, the link in an upgrade nudge, highlights
 // that plan and scrolls to it.
-
-const NAME = { starter: 'Starter', growth: 'Growth', business: 'Business' };
 
 export default function PlanPicker({ tenantId }) {
   const { tenant, role } = useTenant();
@@ -49,10 +48,10 @@ export default function PlanPicker({ tenantId }) {
       qc.invalidateQueries({ queryKey: ['tenant', tenantId] });
       toast(
         r.done === 'scheduled'
-          ? `You'll move to ${NAME[tier]} on ${dateOnly(r.effective_at)}.`
+          ? `You'll move to ${planName(tier)} on ${dateOnly(r.effective_at)}.`
           : r.done === 'kept'
-            ? `You're staying on ${NAME[tier]}.`
-            : `You're on ${NAME[tier]} now.`,
+            ? `You're staying on ${planName(tier)}.`
+            : `You're on ${planName(tier)} now.`,
         'success'
       );
       // The plan, features and commission come from the tenant row.
@@ -74,7 +73,7 @@ export default function PlanPicker({ tenantId }) {
 
       {data.open_upgrade ? (
         <p className="rounded-lg bg-amber-lt px-3 py-2 text-xs text-amber">
-          Your move to {NAME[data.open_upgrade.tier]} is waiting on payment of {formatNaira(data.open_upgrade.amount)}.{' '}
+          Your move to {planName(data.open_upgrade.tier)} is waiting on payment of {formatNaira(data.open_upgrade.amount)}.{' '}
           <a href={data.open_upgrade.pay_url} className="font-semibold underline">
             Pay now
           </a>
@@ -83,8 +82,8 @@ export default function PlanPicker({ tenantId }) {
 
       {data.next_tier ? (
         <p className="rounded-lg bg-surface-2 px-3 py-2 text-xs text-text">
-          You're moving to {NAME[data.next_tier]} on {dateOnly(data.next_tier_at)}. Until then everything on{' '}
-          {NAME[tenant?.tier]} stays on.
+          You're moving to {planName(data.next_tier)} on {dateOnly(data.next_tier_at)}. Until then everything on{' '}
+          {planName(tenant?.tier)} stays on.
         </p>
       ) : null}
 
@@ -101,7 +100,7 @@ export default function PlanPicker({ tenantId }) {
               className={`card flex flex-col p-4 ${current ? 'ring-2 ring-green/40' : ''} ${highlight ? 'ring-2 ring-gold' : ''}`}
             >
               <div className="flex items-baseline justify-between gap-2">
-                <h3 className="font-display text-base font-semibold text-ink">{NAME[p.tier]}</h3>
+                <h3 className="font-display text-base font-semibold text-ink">{planName(p.tier)}</h3>
                 {current ? (
                   <span className="rounded-pill bg-green-lt px-2 py-0.5 text-[10px] font-semibold text-green">Your plan</span>
                 ) : null}
@@ -109,6 +108,13 @@ export default function PlanPicker({ tenantId }) {
               <p className="mt-1 font-display text-xl font-semibold text-ink">
                 {formatNaira(p.price)}
                 <span className="text-xs font-normal text-muted"> / month</span>
+              </p>
+              <p className="text-xs text-muted">
+                {current
+                  ? `${Number(tenant.commission_pct)}% commission per sale`
+                  : p.commission_negotiable
+                    ? 'Commission agreed with you'
+                    : `${p.commission_pct}% commission per sale`}
               </p>
               <ul className="mt-3 flex-1 space-y-1.5">
                 {p.features.map((f) => (
@@ -146,7 +152,7 @@ function Action({ plan, current, isOwner, nextTier, busy, onPick }) {
   if (!isOwner || c.blocked) return null;
   if (current) {
     if (!nextTier) return null;
-    return <Button onClick={onPick} busy={busy} label={`Keep ${NAME[plan.tier]}`} />;
+    return <Button onClick={onPick} busy={busy} label={`Keep ${planName(plan.tier)}`} />;
   }
   if (c.kind === 'upgrade') {
     return (
@@ -154,7 +160,7 @@ function Action({ plan, current, isOwner, nextTier, busy, onPick }) {
         onClick={onPick}
         busy={busy}
         primary
-        label={c.amount > 0 ? `Upgrade · pay ${formatNaira(c.amount)} now` : `Upgrade to ${NAME[plan.tier]}`}
+        label={c.amount > 0 ? `Upgrade · pay ${formatNaira(c.amount)} now` : `Upgrade to ${planName(plan.tier)}`}
       />
     );
   }
@@ -163,7 +169,7 @@ function Action({ plan, current, isOwner, nextTier, busy, onPick }) {
     <Button
       onClick={onPick}
       busy={busy}
-      label={c.when === 'next_period' ? `Move down on ${dateOnly(c.effective_at)}` : `Switch to ${NAME[plan.tier]}`}
+      label={c.when === 'next_period' ? `Move down on ${dateOnly(c.effective_at)}` : `Switch to ${planName(plan.tier)}`}
     />
   );
 }
@@ -188,20 +194,20 @@ function Confirm({ plan, tier, busy, onCancel, onGo }) {
   const up = c.kind === 'upgrade';
   const text =
     c.kind === 'keep'
-      ? `You'll stay on ${NAME[plan.tier]} and your planned move down is called off.`
+      ? `You'll stay on ${planName(plan.tier)} and your planned move down is called off.`
       : up
         ? c.amount > 0
-          ? `You'll pay ${formatNaira(c.amount)} now: the difference between ${NAME[tier]} and ${NAME[plan.tier]} for the rest of this month. ${NAME[plan.tier]} switches on as soon as it's paid, and from your next renewal the plan is ${formatNaira(plan.price)} a month.`
-          : `${NAME[plan.tier]} switches on straight away, with nothing to pay today. From your next renewal the plan is ${formatNaira(plan.price)} a month.`
+          ? `You'll pay ${formatNaira(c.amount)} now: the difference between ${planName(tier)} and ${planName(plan.tier)} for the rest of this month. ${planName(plan.tier)} switches on as soon as it's paid, and from your next renewal the plan is ${formatNaira(plan.price)} a month.`
+          : `${planName(plan.tier)} switches on straight away, with nothing to pay today. From your next renewal the plan is ${formatNaira(plan.price)} a month.`
         : c.when === 'next_period'
-          ? `You keep everything on ${NAME[tier]} until ${dateOnly(c.effective_at)}, then move to ${NAME[plan.tier]} at ${formatNaira(plan.price)} a month. No refund for the rest of this month.`
-          : `You'll move to ${NAME[plan.tier]} straight away. Features that aren't on ${NAME[plan.tier]} will switch off.`;
+          ? `You keep everything on ${planName(tier)} until ${dateOnly(c.effective_at)}, then move to ${planName(plan.tier)} at ${formatNaira(plan.price)} a month. No refund for the rest of this month.`
+          : `You'll move to ${planName(plan.tier)} straight away. Features that aren't on ${planName(plan.tier)} will switch off.`;
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-ink/40 p-4">
       <div className="card w-full max-w-sm p-5">
         <h2 className="font-display text-base font-semibold text-ink">
-          {c.kind === 'keep' ? `Keep ${NAME[plan.tier]}?` : up ? `Upgrade to ${NAME[plan.tier]}?` : `Move to ${NAME[plan.tier]}?`}
+          {c.kind === 'keep' ? `Keep ${planName(plan.tier)}?` : up ? `Upgrade to ${planName(plan.tier)}?` : `Move to ${planName(plan.tier)}?`}
         </h2>
         <p className="mt-2 text-sm text-text">{text}</p>
         <div className="mt-4 flex gap-2">

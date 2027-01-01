@@ -43,7 +43,7 @@ export async function renderProductPage(request, env, code) {
 
   const title = `${product.title} — ${product.tenant_name}`;
   const description = summarise(
-    product.description || `${formatNaira(product.price)} · ${condition(product.condition)}`
+    product.description || [formatNaira(product.price), condition(product.condition)].filter(Boolean).join(' · ')
   );
 
   // A storage path, not a URL — see the note on products.images in the catalog

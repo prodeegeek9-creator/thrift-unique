@@ -1,5 +1,5 @@
 import { db } from './supabase.js';
-import { TIERS, PLAN_PRICES, FLAG_MIN_TIER, PLAN_PITCH, COMING_SOON, tierRank } from './plans.js';
+import { planForFeature, planIncludes, planName, planOf, planPrice, plansOnSale, tierRank } from './plans.js';
 import { formatNaira } from './bot.js';
 import { chatId } from './waha.js';
 
@@ -8,8 +8,9 @@ import { chatId } from './waha.js';
 // Four signals, strongest first:
 //
 //   locked      the store opened a screen its plan doesn't include (last 7 days)
-//   big_ticket  a Starter store sold something for ₦50,000 or more: buyer
-//               protection is what makes expensive items easy to sell
+//   big_ticket  a store without buyer protection sold something for
+//               ₦50,000 or more:
+//               that is what makes expensive items easy to sell
 //   sales       this month's sales are at the level of the next plan
 //   listings    this month's listings are
 //
@@ -77,7 +78,7 @@ export function pickNudge(tenant, stats) {
   if (!tenant || tenant.plan_price != null || tenant.next_tier) return null;
   if (['past_due', 'paused'].includes(tenant.billing_status)) return null;
   const rank = tierRank(tenant.tier);
-  const next = TIERS[rank + 1];
+  const next = plansOnSale().find((p) => p.rank > rank)?.id;
   if (!next) return null;
 
   const offer = (reason, tier, headline, body) => ({
@@ -85,24 +86,26 @@ export function pickNudge(tenant, stats) {
     tier,
     headline,
     body,
-    features: PLAN_PITCH[tier],
-    coming_soon: COMING_SOON[tier] ?? null,
-    price: PLAN_PRICES[tier],
+    plan_name: planName(tier),
+    features: planOf(tier).highlights,
+    coming_soon: planOf(tier).coming_soon,
+    price: planPrice(tier),
   });
 
-  const flag = (stats.locked ?? []).find((f) => FLAG_MIN_TIER[f] && tierRank(FLAG_MIN_TIER[f]) > rank);
+  const flag = (stats.locked ?? []).find((f) => planForFeature(f)?.rank > rank);
   if (flag) {
-    const tier = FLAG_MIN_TIER[flag];
+    const tier = planForFeature(flag).id;
     const name = FEATURE_NAMES[flag] ?? 'that feature';
-    return offer('locked', tier, `You looked at ${name}.`, `It comes with ${cap(tier)}, along with ${list(PLAN_PITCH[tier], name)}.`);
+    return offer('locked', tier, `You looked at ${name}.`, `It comes with ${planName(tier)}, along with ${list(planOf(tier).highlights, name)}.`);
   }
 
-  if (tenant.tier === 'starter' && stats.biggest >= BIG_TICKET) {
+  const protects = planForFeature('escrow');
+  if (protects?.rank > rank && !planIncludes(tenant.tier, 'escrow') && stats.biggest >= BIG_TICKET) {
     return offer(
       'big_ticket',
-      'growth',
+      protects.id,
       `You just sold something for ${formatNaira(stats.biggest)}.`,
-      'On Growth, buyers pay into buyer protection and you are paid when they confirm it arrived. Expensive items sell more easily when buyers know their money is safe.'
+      `On ${protects.name}, buyers pay into buyer protection and you are paid when they confirm it arrived. Expensive items sell more easily when buyers know their money is safe.`
     );
   }
 
@@ -111,7 +114,7 @@ export function pickNudge(tenant, stats) {
       'sales',
       next,
       `${formatNaira(stats.sales)} in sales this month.`,
-      `You're selling like a ${cap(next)} store. ${cap(next)} adds ${list(PLAN_PITCH[next])}.`
+      `You're selling like a ${planName(next)} store. ${planName(next)} adds ${list(planOf(next).highlights)}.`
     );
   }
 
@@ -120,7 +123,7 @@ export function pickNudge(tenant, stats) {
       'listings',
       next,
       `You've listed ${stats.listings} items this month.`,
-      `${cap(next)} adds ${list(PLAN_PITCH[next])}.`
+      `${planName(next)} adds ${list(planOf(next).highlights)}.`
     );
   }
 
@@ -132,7 +135,7 @@ export function nudgeMessage(nudge, { origin, store }) {
   const link = `${origin ?? ''}/dashboard/billing?plan=${nudge.tier}`;
   return (
     `💡 ${nudge.headline} ${nudge.body}\n\n` +
-    `*${cap(nudge.tier)}* is ${formatNaira(nudge.price)} a month` +
+    `*${planName(nudge.tier)}* is ${formatNaira(nudge.price)} a month` +
     `${nudge.coming_soon ? `, with ${nudge.coming_soon} coming soon` : ''}. ` +
     `You only pay the difference for the rest of this month.\n\n` +
     `See it for ${store}: ${link}`
@@ -142,7 +145,7 @@ export function nudgeMessage(nudge, { origin, store }) {
 // A store opening a screen its plan doesn't include. Once a day per screen is
 // plenty to go on.
 export async function recordLocked(cfg, tenantId, flag, now = new Date()) {
-  if (!FLAG_MIN_TIER[flag]) return false;
+  if (!planForFeature(flag)) return false;
   const since = new Date(now.getTime() - DAY).toISOString();
   const seen = await db(cfg).one(
     'nudge_events',
@@ -165,7 +168,7 @@ export async function nudgeSweep(cfg, { now = new Date(), say, limit = 300 } = {
 
   const tenants = await db(cfg).select(
     'tenants',
-    'status=eq.active&tier=in.(starter,growth)&plan_price=is.null&billing_status=in.(trial,active)' +
+    'status=eq.active&plan_price=is.null&billing_status=in.(trial,active)' +
       `&select=id,slug,name,tier,status,whatsapp_number,billing_status,plan_price,next_tier&limit=${limit}`
   );
   const since = new Date(now.getTime() - WHATSAPP_EVERY_DAYS * DAY).toISOString();
@@ -197,10 +200,6 @@ export async function nudgeSweep(cfg, { now = new Date(), say, limit = 300 } = {
     }
   }
   return out;
-}
-
-function cap(s) {
-  return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
 
 // "a, b and c", leaving out one already named.

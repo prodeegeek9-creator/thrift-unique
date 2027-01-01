@@ -63,7 +63,7 @@ export const COLUMNS = {
   tenant: cols(
     'id', 'slug', 'name', 'tier', 'status', 'logo_url', 'brand_color', 'whatsapp_number', 'waha_session', 'commission_pct',
     'paystack_subaccount', 'disclaimer_accepted_at', 'disclaimer_version', 'created_at', 'waha_status', 'store_type',
-    'category', 'payouts_paused', 'billing_status', 'paid_until', 'plan_price', 'auto_renew', 'next_tier', 'next_tier_at'
+    'category', 'payouts_paused', 'billing_status', 'paid_until', 'plan_price', 'addons_fee', 'auto_renew', 'next_tier', 'next_tier_at'
   ),
 
   webhook_activity: cols('session', 'last_event_at', 'last_message_at', 'last_status'),

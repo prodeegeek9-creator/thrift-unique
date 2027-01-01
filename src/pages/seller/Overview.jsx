@@ -16,7 +16,6 @@ import { maskPhone, shortName } from '../../lib/privacy.js';
 import { dateTime } from '../../lib/time.js';
 import { keys } from '../../lib/queryKeys.js';
 
-const TIER_LABEL = { starter: 'Starter Plan', growth: 'Growth Plan', business: 'Business Plan' };
 
 export default function Overview() {
   const { user } = useAuth();
@@ -118,7 +117,7 @@ function StoreCard({ tenant }) {
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-display text-lg font-semibold text-white">{tenant?.name ?? 'Your store'}</h2>
         <span className="rounded-pill bg-white/10 px-2 py-0.5 text-[11px] font-medium">
-          {TIER_LABEL[tenant?.tier] ?? tenant?.tier}
+          {tenant?.plan_name} Plan
         </span>
       </div>
 
@@ -214,7 +213,7 @@ function UpgradeNudge({ nudge, onSnooze }) {
         to={`/dashboard/billing?plan=${nudge.tier}`}
         className="mt-3 block rounded-pill bg-green py-2 text-center text-xs font-semibold text-white"
       >
-        See {nudge.tier === 'growth' ? 'Growth' : 'Business'} plan
+        See {nudge.plan_name} plan
       </Link>
       <p className="mt-2 text-center text-[11px] text-muted">
         You only pay the difference for the rest of this month.

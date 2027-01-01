@@ -26,6 +26,9 @@ import { makePaymentLink } from '../lib/paylinks.js';
 import { generateInvite } from '../lib/accounts.js';
 import { ensureInvoice, pausedMessage } from '../lib/billing.js';
 import { provisionStore } from '../lib/provision.js';
+import { saveListing } from '../lib/saveListing.js';
+import { refusalIn } from '../lib/limits.js';
+import { GiveUp } from '../lib/giveUp.js';
 import { accountForCode } from './signup.js';
 import { optinCodeIn, optinConfigured, confirmOptin } from '../lib/automateNaija.js';
 import { intakeStep, receivedMessage, newSubmissionMessage, INTAKE_STATES, SELL } from '../lib/intake.js';
@@ -272,7 +275,7 @@ async function message(cfg, event) {
 
   const tenant = await db(cfg).one(
     'tenants',
-    `whatsapp_number=eq.${phone}&select=id,slug,name,tier,status,store_type,whatsapp_number,waha_session,waha_status,billing_status,paid_until,plan_price,auto_renew`
+    `whatsapp_number=eq.${phone}&select=id,slug,name,tier,status,store_type,whatsapp_number,waha_session,waha_status,billing_status,paid_until,plan_price,addons_fee,auto_renew`
   );
 
   // A number no store is registered to: the sign-up conversation, unless it is
@@ -486,8 +489,7 @@ async function listItem(cfg, tenant, chatId, action) {
 
   let product;
   try {
-    product = await db(cfg).insert('products', {
-      tenant_id: tenant.id,
+    product = await saveListing(cfg, tenant.id, {
       title: action.product.title,
       price: action.product.price,
       condition: action.product.condition,
@@ -498,8 +500,13 @@ async function listItem(cfg, tenant, chatId, action) {
       // the catalog migration.
       status: 'active',
       quantity_available: 1,
-    });
+    }, { source: 'whatsapp' });
   } catch (err) {
+    const refused = refusalIn(err);
+    if (refused) {
+      await say(cfg, tenant, chatId, `${refused.message}${cfg.publicOrigin ? `\n\n${cfg.publicOrigin}/billing` : ''}`);
+      return;
+    }
     console.error('listing insert failed:', err?.message ?? err);
     await say(cfg, tenant, chatId, "Something went wrong saving that. Try again in a moment.");
     return;
@@ -554,7 +561,7 @@ export async function postToStatus(cfg, tenant, product) {
   const buy = product.public_code && (await checkoutOn(cfg, tenant)) ? `Reply BUY ${product.public_code} to order` : null;
   const caption = [
     product.title,
-    `${formatNaira(product.price)} · ${conditionLabel(product.condition)}`,
+    [formatNaira(product.price), conditionLabel(product.condition)].filter(Boolean).join(' · '),
     buy,
     link,
   ]
@@ -576,6 +583,26 @@ export async function postToStatus(cfg, tenant, product) {
   await recordPost(cfg, tenant, product, true, null);
   await rememberStatus(cfg, tenant, product, messageId);
   return true;
+}
+
+// The 'status.post' job (lib/jobs.js): a listing saved in the dashboard with
+// "also post to my Status" ticked. Everything is looked up again, because
+// minutes can have passed: the item may have sold.
+export async function postStatusJob(cfg, job) {
+  const id = job.payload?.product_id;
+  const [tenant, product, last] = await Promise.all([
+    db(cfg).one('tenants', `id=eq.${job.tenant_id}&select=id,slug,name,status,waha_session,waha_status`),
+    db(cfg).one('products', `id=eq.${id}&tenant_id=eq.${job.tenant_id}&select=id,public_code,title,price,condition,images,status`),
+    db(cfg).one('listing_channel_posts', `product_id=eq.${id}&channel=eq.whatsapp&status=eq.posted&select=posted_at`),
+  ]);
+  if (product?.status !== 'active') throw new GiveUp('the listing is no longer live');
+  if (tenant?.status !== 'active') throw new GiveUp('the store is not live');
+  // Posted on an earlier try that died before saying so.
+  if (last?.posted_at && new Date(last.posted_at) >= new Date(job.created_at)) return;
+
+  const posted = await postToStatus(cfg, tenant, product);
+  if (posted === null) throw new GiveUp('the listing has no photo');
+  if (!posted) throw new Error("WhatsApp didn't accept the post");
 }
 
 // Which item a Status post was, by its WhatsApp ID, so a reply to it names the

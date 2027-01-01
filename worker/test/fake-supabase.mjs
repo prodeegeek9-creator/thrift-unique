@@ -8,6 +8,8 @@
 // the payout write — against something that behaves like the live one for the
 // cases that matter, without a network.
 
+import { DEFAULT_CATALOG, planById } from '../../shared/planCatalog.js';
+
 export const SUPABASE_URL = 'https://test.supabase.co';
 export const SERVICE_KEY = 'service-key-for-tests';
 
@@ -48,6 +50,12 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     listing_photos: [],
     store_photo_categories: [],
     store_shot_rules: [],
+    tenant_addons: [],
+    tenant_limits: [],
+    usage_topups: [],
+    listing_templates: [],
+    listing_template_versions: [],
+    jobs: [],
     ...structuredClone(seed),
   };
 
@@ -65,6 +73,7 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     webhook_activity: 'session',
     // Composite: one row per store and flag.
     tenant_features: ['tenant_id', 'flag'],
+    tenant_limits: ['tenant_id', 'meter'],
     buyers: ['tenant_id', 'phone'],
     payout_accounts: 'tenant_id',
     billing_cards: 'tenant_id',
@@ -96,6 +105,67 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
   // Unique columns an UPDATE can collide on, answered with PostgREST's 409.
   const uniqueOnUpdate = { tenants: 'whatsapp_number' };
 
+  // What the database does by itself (migration 0056), as far as the Worker's
+  // tests need it. The real functions are tested in Postgres; a test that
+  // wants another answer passes its own in `rpcs`.
+  function followPlan(tenantId, tier) {
+    const has = planById(DEFAULT_CATALOG, tier)?.features ?? [];
+    tables.tenant_features = tables.tenant_features.filter((r) => r.tenant_id !== tenantId || r.source === 'override');
+    for (const { key } of DEFAULT_CATALOG.features) {
+      if (tables.tenant_features.some((r) => r.tenant_id === tenantId && r.flag === key)) continue;
+      tables.tenant_features.push({ tenant_id: tenantId, flag: key, enabled: has.includes(key), source: 'plan' });
+    }
+  }
+
+  const builtin = {
+    save_listing(a) {
+      let row;
+      if (a.p_id) {
+        row = tables.products.find((p) => p.id === a.p_id && p.tenant_id === a.p_tenant);
+        if (!row) return failure(404, 'PT404', 'No such listing');
+        if (a.p_expect_quantity != null && row.quantity_available !== a.p_expect_quantity) {
+          return failure(409, 'PT409', 'The stock changed while you were editing.', 'stock_changed');
+        }
+        Object.assign(row, a.p_fields);
+      } else {
+        row = {
+          id: crypto.randomUUID(), public_code: `PC${nextId++}`, tenant_id: a.p_tenant, created_at: new Date().toISOString(),
+          condition: 'good', images: [], quantity_available: 1, status: 'active', allow_negotiation: false, attributes: {},
+          ...a.p_fields,
+        };
+        tables.products.push(row);
+      }
+      for (const j of a.p_jobs ?? []) {
+        tables.jobs.push({
+          id: crypto.randomUUID(), kind: j.kind, tenant_id: a.p_tenant, payload: { ...j.payload, product_id: row.id },
+          status: 'queued', attempts: 0, max_attempts: j.max_attempts ?? 5, run_at: new Date().toISOString(),
+          created_at: new Date().toISOString(), last_error: null,
+        });
+      }
+      return row;
+    },
+    claim_jobs(a) {
+      const due = tables.jobs.filter((j) => j.status === 'queued' && new Date(j.run_at) <= new Date()).slice(0, a.p_limit);
+      for (const j of due) Object.assign(j, { status: 'running', attempts: j.attempts + 1 });
+      return due;
+    },
+    finish_job(a) {
+      const job = tables.jobs.find((j) => j.id === a.p_id && j.attempts === a.p_attempt && j.status === 'running');
+      if (!job) return null;
+      job.last_error = a.p_error;
+      if (!a.p_error) job.status = 'done';
+      else if (!a.p_retry || job.attempts >= job.max_attempts) job.status = 'failed';
+      else Object.assign(job, { status: 'queued', run_at: new Date(Date.now() + 60_000).toISOString() });
+      return job.status;
+    },
+    set_tenant_feature(a) {
+      tables.tenant_features = tables.tenant_features.filter((r) => r.tenant_id !== a.target || r.flag !== a.p_flag);
+      if (a.p_enabled === null) followPlan(a.target, tables.tenants.find((t) => t.id === a.target)?.tier);
+      else tables.tenant_features.push({ tenant_id: a.target, flag: a.p_flag, enabled: a.p_enabled, source: 'override' });
+      return null;
+    },
+  };
+
   const keyOf = (row, key) =>
     Array.isArray(key) ? key.map((k) => String(row[k])).join('|') : row[key];
   const hasKey = (row, key) =>
@@ -116,6 +186,14 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
       else if (k === 'limit') limit = Number(v);
       else if (k === 'order') order = v;
       else if (k === 'on_conflict') continue;
+      // or=(a.is.null,b.eq.x)
+      else if (k === 'or') {
+        const any = v.slice(1, -1).split(',').map((part) => {
+          const [, col, op, val] = /^([a-z_]+)\.(eq|neq|is)\.(.*)$/s.exec(part);
+          return { col, op, val };
+        });
+        filters.push({ op: 'or', any });
+      }
       else {
         const m = /^(eq|neq|lt|gt|lte|gte|in|not\.in|not\.is|is)\.(.*)$/s.exec(v);
         if (m) filters.push({ col: k, op: m[1], val: m[2] });
@@ -159,6 +237,7 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
 
   function matches(row, filters) {
     return filters.every((f) => {
+      if (f.op === 'or') return f.any.some((x) => matches(row, [x]));
       const cell = cellOf(row, f.col);
       // As in SQL, NULL compares to nothing: lt, gt and neq never match it.
       if (['lt', 'gt', 'lte', 'gte', 'neq'].includes(f.op) && cell == null) return false;
@@ -195,8 +274,10 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     }
 
     if (u.pathname.includes('/rpc/')) {
-      const fn = rpcs[u.pathname.split('/')[4]];
+      const name = u.pathname.split('/')[4];
+      const fn = rpcs[name] ?? builtin[name];
       const out = fn ? fn(JSON.parse(init.body ?? '{}'), tables) : [];
+      if (out instanceof Response) return out;
       return new Response(JSON.stringify(out ?? null), { status: 200 });
     }
 
@@ -251,7 +332,9 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
       // The database moves updated_at on every save (a trigger), which the
       // conditional saves in the pet intake rely on.
       const moved = table === 'bot_conversations' ? { updated_at: `${new Date().toISOString().slice(0, -1)}${String(++touches % 1000).padStart(3, '0')}+00:00` } : {};
+      const moving = table === 'tenants' && patch.tier ? hit.filter((r) => r.tier !== patch.tier) : [];
       for (const r of hit) Object.assign(r, patch, moved);
+      for (const r of moving) followPlan(r.id, patch.tier);
       return minimal
         ? new Response(null, { status: 204 })
         : new Response(JSON.stringify(hit), { status: 200 });
@@ -266,6 +349,11 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
   }
 
   return { tables, calls, uploads: [], downloads: [], missingObjects: [], handler };
+}
+
+// A refusal raised inside a database function, as PostgREST passes it on.
+export function failure(status, code, message, hint = null) {
+  return new Response(JSON.stringify({ code, message, hint, details: null }), { status });
 }
 
 // Installs a global fetch that routes Supabase and Paystack to fakes and

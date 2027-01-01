@@ -15,7 +15,7 @@ const CONDITION = { brand_new: 'Brand new', excellent: 'Excellent', good: 'Good'
 export function shareCaption(item) {
   return [
     item.title,
-    `${formatNaira(item.price)} · ${CONDITION[item.condition] ?? item.condition}`,
+    [formatNaira(item.price), CONDITION[item.condition] ?? item.condition].filter(Boolean).join(' · '),
     item.description ? `\n${String(item.description).trim()}\n` : null,
     `Order here 👉 ${productUrl(item.public_code)}`,
   ]

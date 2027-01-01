@@ -1,8 +1,11 @@
 import { Link, Navigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { BrandLockup } from '../../components/ui/BrandMark.jsx';
 import Icon from '../../components/ui/Icon.jsx';
 import SiteFooter from '../../components/layout/SiteFooter.jsx';
 import { useAuth } from '../../lib/AuthContext.jsx';
+import { fetchPriceList } from '../../lib/features.js';
+import { formatNaira } from '../../lib/money.js';
 import { botNumberDisplay, setupDeepLink } from '../../lib/whatsapp.js';
 
 // The front door: Vendwyze's own homepage.
@@ -12,30 +15,7 @@ import { botNumberDisplay, setupDeepLink } from '../../lib/whatsapp.js';
 // anybody who would rather save it. Each store's own page is /s/<name>; this
 // one is about the platform, not about any store.
 //
-// Plans and commission match the sign-up conversation (COMMISSION and the plan
-// copy in worker/lib/bot.js). Change them together.
-
-const PLANS = [
-  {
-    name: 'Starter',
-    price: '₦10,000',
-    commission: '8% per sale',
-    points: ['List items on WhatsApp or the dashboard', 'Auto-posts to your WhatsApp Status', 'Your own store page', 'Paid out the same day; you handle after-sale issues'],
-  },
-  {
-    name: 'Growth',
-    price: '₦25,000',
-    commission: '7% per sale',
-    featured: true,
-    points: ['Everything in Starter', 'Buyer protection: payment held until delivery is confirmed (up to 7 days)', 'Customer list & disputes', 'Instagram & Facebook posting (coming soon)'],
-  },
-  {
-    name: 'Business',
-    price: '₦75,000',
-    commission: 'Commission agreed with you',
-    points: ['Everything in Growth', 'Staff logins', 'Sales analytics', 'Priority support', 'TikTok posting (coming soon)'],
-  },
-];
+// The plans come from the database, as the bot's do (lib/features.js).
 
 const STEPS = [
   {
@@ -56,6 +36,10 @@ export default function Home() {
   const { user, recovering } = useAuth();
   const open = setupDeepLink();
   const number = botNumberDisplay();
+  const { data: priceList, isError } = useQuery({ queryKey: ['plans'], queryFn: fetchPriceList });
+  const plans = priceList?.plans ?? [];
+  const held = plans.filter((p) => p.features.includes('escrow')).map((p) => p.name);
+  const atOnce = plans.filter((p) => !p.features.includes('escrow')).map((p) => p.name);
 
   // Somebody arriving from an invite or password link lands on the set-password
   // screen, whichever page the link pointed at.
@@ -149,43 +133,31 @@ export default function Home() {
             <p className="mt-2 text-center text-sm text-muted">
               Free for your first 14 days. Then monthly, plus a commission on each sale paid through us.
             </p>
-            <div className="mt-8 grid gap-4 md:grid-cols-3">
-              {PLANS.map((plan) => (
-                <div
-                  key={plan.name}
-                  className={`rounded-card border bg-bg p-5 ${plan.featured ? 'border-green' : 'border-line'}`}
-                >
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-display text-lg font-semibold text-ink">{plan.name}</h3>
-                    {plan.featured ? (
-                      <span className="rounded-pill bg-green-lt px-2 py-0.5 text-[11px] font-semibold text-green">
-                        Most popular
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="mt-2 text-xl font-semibold text-ink">
-                    {plan.price}
-                    <span className="text-sm font-normal text-muted">/mo</span>
-                  </p>
-                  <p className="text-xs text-muted">{plan.commission}</p>
-                  <ul className="mt-4 space-y-2 text-sm text-text">
-                    {plan.points.map((p) => (
-                      <li key={p} className="flex gap-2">
-                        <Icon name="check" className="mt-0.5 h-4 w-4 shrink-0 text-green" />
-                        {p}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
+            {/* No price beats an old one. */}
+            {isError ? (
+              <p className="mt-8 text-center text-sm text-text">
+                We couldn't load the plans just now. Message us on WhatsApp and we'll send them to you.
+              </p>
+            ) : (
+              <div className="mt-8 grid gap-4 md:grid-cols-3">
+                {plans.length
+                  ? plans.map((plan) => <PlanCard key={plan.id} plan={plan} />)
+                  : [0, 1, 2].map((i) => <div key={i} className="h-72 animate-pulse rounded-card bg-surface-2" />)}
+              </div>
+            )}
             {/* What a buyer can get back differs by plan (worker/lib/refunds.js),
                 so it is said here, where a seller picks one. */}
-            <p className="mx-auto mt-6 max-w-2xl text-center text-xs leading-relaxed text-muted">
-              Refunds: on Starter the store is paid straight away, so issues after a sale are settled with the store. On
-              Growth and Business the buyer's payment is held until they confirm delivery, or for 7 days, and can be
-              refunded until then.
-            </p>
+            {plans.length ? (
+              <p className="mx-auto mt-6 max-w-2xl text-center text-xs leading-relaxed text-muted">
+                Refunds:{' '}
+                {atOnce.length
+                  ? `on ${listed(atOnce)} the store is paid straight away, so issues after a sale are settled with the store. `
+                  : ''}
+                {held.length
+                  ? `On ${listed(held)} the buyer's payment is held until they confirm delivery, or for 7 days, and can be refunded until then.`
+                  : ''}
+              </p>
+            ) : null}
           </div>
         </section>
 
@@ -205,6 +177,39 @@ export default function Home() {
       </main>
 
       <SiteFooter />
+    </div>
+  );
+}
+
+const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+function PlanCard({ plan }) {
+  const popular = plan.id === 'growth';
+  return (
+    <div className={`rounded-card border bg-bg p-5 ${popular ? 'border-green' : 'border-line'}`}>
+      <div className="flex items-center justify-between">
+        <h3 className="font-display text-lg font-semibold text-ink">{plan.name}</h3>
+        {popular ? (
+          <span className="rounded-pill bg-green-lt px-2 py-0.5 text-[11px] font-semibold text-green">Most popular</span>
+        ) : null}
+      </div>
+      <p className="mt-2 text-xl font-semibold text-ink">
+        {formatNaira(plan.price)}
+        <span className="text-sm font-normal text-muted">/mo</span>
+      </p>
+      <p className="text-xs text-muted">
+        {plan.commission_negotiable ? 'Commission agreed with you' : `${Number(plan.commission_pct)}% per sale`}
+      </p>
+      {plan.summary ? <p className="mt-3 text-sm text-text">{plan.summary}</p> : null}
+      <ul className="mt-3 space-y-2 text-sm text-text">
+        {plan.highlights.map((p) => (
+          <li key={p} className="flex gap-2">
+            <Icon name="check" className="mt-0.5 h-4 w-4 shrink-0 text-green" />
+            {p}
+          </li>
+        ))}
+        {plan.coming_soon ? <li className="text-xs text-muted">Coming soon: {plan.coming_soon}</li> : null}
+      </ul>
     </div>
   );
 }
