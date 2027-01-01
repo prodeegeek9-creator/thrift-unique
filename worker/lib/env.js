@@ -5,6 +5,8 @@
 // half-written state. Everything that needs config asks for it up front and
 // fails before touching anything.
 
+import { activeNumber } from './activeNumber.js';
+
 export function config(env) {
   // Accepts both spellings. The Pages/Workers build already sets the VITE_
   // names so the bundle can be built; reading them here means a deployment
@@ -41,7 +43,10 @@ export function config(env) {
     // The platform's own WhatsApp session: the number sellers message to add
     // an item. Distinct from a tenant's session, which is the seller's own
     // WhatsApp and exists to post to their Status — see routes/waha.js.
-    wahaSession: env.WAHA_SESSION || 'ut-platform',
+    //
+    // The console can move to a spare number (lib/platformNumbers.js), and its
+    // choice wins over the variable.
+    wahaSession: activeNumber()?.session ?? (env.WAHA_SESSION || 'ut-platform'),
 
     // What the platform session's webhook carries. Tenant sessions each get
     // their own secret in tenants.waha_secret; this one has no tenant to hang
@@ -86,6 +91,18 @@ export function config(env) {
     // tokens, are the same ones the photo-review service takes, and put a cost
     // on each call in the AI log (without them only the tokens are kept).
     openaiKey: env.OPENAI_API_KEY ? env.OPENAI_API_KEY.trim() : null,
+    // Reading listings out of what sellers send (lib/ai.js).
+    aiModel: env.AI_MODEL ? env.AI_MODEL.trim() : null,
+    aiImageDetail: ['low', 'high', 'auto'].includes(env.AI_IMAGE_DETAIL) ? env.AI_IMAGE_DETAIL : null,
+    aiTranscribeModel: env.AI_TRANSCRIBE_MODEL ? env.AI_TRANSCRIBE_MODEL.trim() : null,
+    priceTranscribe: env.OPENAI_PRICE_TRANSCRIBE_PER_MINUTE ? Number(env.OPENAI_PRICE_TRANSCRIBE_PER_MINUTE) : NaN,
+    // How long a chat must be quiet before what was sent is read as one thing.
+    aiQuietMs: env.AI_QUIET_MS != null && env.AI_QUIET_MS !== '' ? Number(env.AI_QUIET_MS) : null,
+    // Told when a WhatsApp number or the AI goes down, besides WhatsApp itself:
+    // a POST of { title, text }. An n8n webhook that sends an email, say. The
+    // address is the only key it has, so it is a Worker secret.
+    alertWebhookUrl: env.ALERT_WEBHOOK_URL ? env.ALERT_WEBHOOK_URL.trim() : null,
+
     petVisionModel: env.PET_VISION_MODEL ? env.PET_VISION_MODEL.trim() : null,
     petVisionDetail: env.PET_VISION_DETAIL ? env.PET_VISION_DETAIL.trim().toLowerCase() : null,
     // The look at a pet listing's answers at the summary (lib/petDetails.js):

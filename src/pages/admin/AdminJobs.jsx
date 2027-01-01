@@ -7,7 +7,7 @@ import { dateTime } from '../../lib/time.js';
 
 // Work that happens after something is saved (worker/lib/jobs.js). Each is
 // tried a few times by itself; what still fails waits here for somebody.
-const KINDS = { 'status.post': 'Post a listing to WhatsApp Status' };
+const KINDS = { 'status.post': 'Post a listing to WhatsApp Status', 'import.run': 'Import a file of listings' };
 
 export default function AdminJobs({ operator }) {
   const qc = useQueryClient();

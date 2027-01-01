@@ -31,6 +31,11 @@ import { handleListings } from './routes/listings.js';
 import { publicPlans, storeEntitlements } from './routes/plans.js';
 import { config } from './lib/env.js';
 import { loadPlans } from './lib/plans.js';
+import { activeNumber } from './lib/activeNumber.js';
+import { loadPlatformNumbers } from './lib/platformNumbers.js';
+import { finishWaitingChats, forgetOldInbox } from './routes/aiBot.js';
+import { checkHealth } from './routes/healthCheck.js';
+import { handleImports } from './routes/imports.js';
 import { runJobs, forgetOldJobs } from './lib/jobs.js';
 import { handleCheckout } from './routes/checkout.js';
 import { handleOrders } from './routes/orders.js';
@@ -103,6 +108,12 @@ export default {
           .then((r) => (r.done || r.retried || r.failed) && console.log(`jobs: ${JSON.stringify(r)}`))
           .catch((err) => console.error('jobs:', err?.message ?? err))
       );
+      // Sellers' messages whose Worker died before answering (routes/aiBot.js).
+      ctx.waitUntil(
+        finishWaitingChats(env)
+          .then((n) => n && console.log(`ai chats picked up: ${n}`))
+          .catch((err) => console.error('ai chats:', err?.message ?? err))
+      );
       // People waiting to be invited to list a pet (routes/petInvites.js).
       ctx.waitUntil(
         sendPetInvites(env)
@@ -115,10 +126,16 @@ export default {
           .then((r) => r && console.log(`pet resends: ${JSON.stringify(r)}`))
           .catch((err) => console.error('pet resends:', err?.message ?? err))
       );
-      // Pet stores' WhatsApp told to send call events, every fifth minute
-      // (routes/petCalls.js). Applying it restarts the session for a few
+      // Every fifth minute: the health check, and pet stores' WhatsApp told to
+      // send call events (routes/petCalls.js). Applying it restarts the session for a few
       // seconds, and only the first time.
       if (new Date(event.scheduledTime ?? Date.now()).getUTCMinutes() % 5 === 0) {
+        // Is every WhatsApp number still linked, and the AI answering (routes/healthCheck.js)?
+        ctx.waitUntil(
+          checkHealth(env, { now: new Date(event.scheduledTime ?? Date.now()) })
+            .then((r) => r && console.log(`health: ${JSON.stringify(r)}`))
+            .catch((err) => console.error('health:', err?.message ?? err))
+        );
         ctx.waitUntil(
           ensurePetCallEvents(env)
             .then((r) => r && console.log(`pet call events: ${JSON.stringify(r)}`))
@@ -146,6 +163,7 @@ export default {
       return;
     }
 
+    ctx.waitUntil(forgetOldInbox(env).catch((err) => console.error('old inbox:', err?.message ?? err)));
     ctx.waitUntil(forgetOldJobs(env).catch((err) => console.error('old jobs:', err?.message ?? err)));
     ctx.waitUntil(
       releaseExpiredHolds(env)
@@ -167,11 +185,12 @@ export default {
   },
 };
 
-// The plans and prices everything else asks for (lib/plans.js). A Worker with
+// The plans and prices everything else asks for (lib/plans.js), and which of
+// Vendwyze's WhatsApp numbers is in use (lib/platformNumbers.js). A Worker with
 // no database configured answers for itself further on.
 async function readPlans(env) {
   const cfg = config(env);
-  if (cfg.supabaseUrl && cfg.serviceKey) await loadPlans(cfg);
+  if (cfg.supabaseUrl && cfg.serviceKey) await Promise.all([loadPlans(cfg), loadPlatformNumbers(cfg)]);
 }
 
 async function api(request, env, path, ctx) {
@@ -206,7 +225,7 @@ async function api(request, env, path, ctx) {
   // WhatsApp: the listing bot's webhook, and the session a seller links by
   // scanning a QR code.
   if (path.startsWith('/api/waha')) {
-    return handleWaha(request, env, path);
+    return handleWaha(request, env, path, ctx);
   }
 
   // Adding a colleague. Here rather than in the browser because a membership
@@ -249,6 +268,16 @@ async function api(request, env, path, ctx) {
   // Saving a listing, and posting it to the store's WhatsApp Status.
   if (path.startsWith('/api/listings')) {
     return handleListings(request, env, path, ctx);
+  }
+
+  // A spreadsheet of listings.
+  if (path.startsWith('/api/imports')) {
+    return handleImports(request, env, path, ctx);
+  }
+
+  // The number stores message, which the console can change.
+  if (path === '/api/whatsapp-number' && method === 'GET') {
+    return json({ phone: activeNumber()?.phone ?? null }, 200, { 'cache-control': 'public, max-age=60' });
   }
 
   // What is for sale, and what one store can use.

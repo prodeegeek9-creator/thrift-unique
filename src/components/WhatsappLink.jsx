@@ -155,6 +155,18 @@ export default function WhatsappLink() {
         </span>
       </div>
 
+      {/* Before they link, not after: the risk is to their own number. */}
+      {isOwner && status !== 'WORKING' ? (
+        <div className="mt-3 rounded-lg border border-amber/30 bg-amber-lt p-3 text-[11px] leading-relaxed text-ink">
+          <p className="font-semibold">Before you link this number</p>
+          <ul className="mt-1 list-disc space-y-1 pl-4">
+            <li>Vendwyze connects the way WhatsApp Web does. WhatsApp doesn't officially support this, and it can restrict or ban a number that is linked.</li>
+            <li>We send slowly to keep that risk low, but we can't remove it. If you can, link a number you use only for your business, and back up your chats first.</li>
+            <li>You don't have to link. Without it you can still list on WhatsApp, sell from your store page and manage orders here. Linking adds Status posts and orders inside your own chats.</li>
+          </ul>
+        </div>
+      ) : null}
+
       {/* WAHA answered nothing at all. Worth its own line: the difference
           between "your WhatsApp is disconnected" and "we cannot see your
           WhatsApp right now" is the difference between the seller acting and

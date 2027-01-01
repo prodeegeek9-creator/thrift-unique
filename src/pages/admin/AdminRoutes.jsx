@@ -22,6 +22,7 @@ import AdminBotLog from './AdminBotLog.jsx';
 import AdminPlans from './AdminPlans.jsx';
 import AdminTemplates from './AdminTemplates.jsx';
 import AdminJobs from './AdminJobs.jsx';
+import AdminWhatsapp from './AdminWhatsapp.jsx';
 
 // The platform side. A different room from the seller dashboard, reached by a
 // different door: its own login, its own session, and no way across to a
@@ -33,12 +34,13 @@ const NAV = [
   { to: '/admin/tenants', icon: 'team', label: 'Stores' },
   { to: '/admin/plans', icon: 'billing', label: 'Plans' },
   { to: '/admin/templates', icon: 'template', label: 'Templates' },
+  { to: '/admin/whatsapp', icon: 'whatsapp', label: 'WhatsApp' },
   { to: '/admin/money', icon: 'bell', label: 'Money' },
   { to: '/admin/escrow', icon: 'payouts', label: 'Release queue' },
   { to: '/admin/disputes', icon: 'disputes', label: 'Disputes' },
   { to: '/admin/refunds', icon: 'billing', label: 'Refunds' },
   { to: '/admin/ai', icon: 'analytics', label: 'AI log' },
-  { to: '/admin/bot', icon: 'whatsapp', label: 'Bot chats' },
+  { to: '/admin/bot', icon: 'contacts', label: 'Bot chats' },
   { to: '/admin/jobs', icon: 'activity', label: 'Jobs' },
   { to: '/admin/audit', icon: 'listings', label: 'Audit log' },
   { to: '/admin/team', icon: 'contacts', label: 'Admin team' },
@@ -181,6 +183,7 @@ function Console({ operator }) {
             <Route path="plans" element={<AdminPlans operator={operator} />} />
             <Route path="templates" element={<AdminTemplates operator={operator} />} />
             <Route path="jobs" element={<AdminJobs operator={operator} />} />
+            <Route path="whatsapp" element={<AdminWhatsapp operator={operator} />} />
             <Route path="money" element={<AdminMoney operator={operator} />} />
             <Route path="refunds" element={<AdminRefunds operator={operator} />} />
             <Route path="ai" element={<AdminAiLog />} />

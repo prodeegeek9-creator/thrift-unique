@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { imageUrl } from '../lib/images.js';
+import { imageUrl, videoUrl } from '../lib/images.js';
 import { formatNaira, parseNaira } from '../lib/money.js';
-import { uploadListingPhoto } from '../lib/uploads.js';
+import { uploadListingPhoto, uploadListingVideo } from '../lib/uploads.js';
 import { Field, INPUT } from './ListingEditor.jsx';
 
 // The fields a kind of listing asks for (its template), as form controls.
@@ -16,12 +16,12 @@ export default function TemplateFields({ tenantId, fields, values, onChange }) {
 
     // Several controls, or a button: a <label> around them would pass every
     // tap to the first.
-    if (f.type === 'multiselect' || f.type === 'image') {
+    if (['multiselect', 'image', 'video'].includes(f.type)) {
       return (
         <div key={f.key} className="mt-3">
           <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
-          {f.type === 'image' ? (
-            <Photo tenantId={tenantId} value={value} onChange={set} name={f.label} />
+          {f.type !== 'multiselect' ? (
+            <MediaPicker kind={f.type} tenantId={tenantId} value={value} onChange={set} name={f.label} />
           ) : (
             <div className="flex flex-wrap gap-2">
               {f.options.map((o) => {
@@ -110,26 +110,29 @@ function Money({ value, set }) {
 
 const Naira = ({ value, hint }) => (typeof value === 'number' ? formatNaira(value) : hint ?? 'e.g. 35000 or 35k');
 
-function Photo({ tenantId, value, onChange, name }) {
+// One photo, or one video.
+export function MediaPicker({ kind, tenantId, value, onChange, name }) {
+  const video = kind === 'video';
   const [state, setState] = useState(null);
 
   async function pick(file) {
     if (!file) return;
     setState('Uploading…');
     try {
-      onChange(await uploadListingPhoto(tenantId, file));
+      onChange(await (video ? uploadListingVideo : uploadListingPhoto)(tenantId, file));
       setState(null);
     } catch (err) {
-      setState(err?.message ?? 'That photo could not be uploaded.');
+      setState(err?.message ?? `That ${video ? 'video' : 'photo'} could not be uploaded.`);
     }
   }
 
   return (
-    <div className="flex items-center gap-3">
-      {value ? <img src={imageUrl(value)} alt={name} className="h-14 w-14 rounded-lg bg-surface-2 object-cover" /> : null}
+    <div className="flex flex-wrap items-center gap-3">
+      {value && video ? <video src={videoUrl(value)} aria-label={name} controls preload="metadata" playsInline className="h-28 w-40 rounded-lg bg-ink" /> : null}
+      {value && !video ? <img src={imageUrl(value)} alt={name} className="h-14 w-14 rounded-lg bg-surface-2 object-cover" /> : null}
       <label className="cursor-pointer rounded-pill border border-line px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-2">
-        {value ? 'Change' : 'Add photo'}
-        <input type="file" accept="image/*" className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
+        {value ? 'Change' : video ? 'Add video' : 'Add photo'}
+        <input type="file" accept={video ? 'video/*' : 'image/*'} className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
       </label>
       {value ? (
         <button type="button" onClick={() => onChange(null)} className="text-xs text-red">

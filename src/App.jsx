@@ -25,7 +25,9 @@ import Terms from './pages/legal/Terms.jsx';
 import Refunds from './pages/legal/Refunds.jsx';
 
 import Overview from './pages/seller/Overview.jsx';
+import { useBotNumber } from './lib/whatsapp.js';
 import Listings from './pages/seller/Listings.jsx';
+import ImportListings from './pages/seller/ImportListings.jsx';
 import Submissions from './pages/seller/Submissions.jsx';
 import Orders from './pages/seller/Orders.jsx';
 import OrderDetail from './pages/seller/OrderDetail.jsx';
@@ -56,6 +58,7 @@ const AdminRoutes = lazy(() => import('./pages/admin/AdminRoutes.jsx'));
 // worth having, rather than being bounced to the overview with no explanation.
 // See RequireFeature.jsx.
 export default function App() {
+  useBotNumber();
   return (
     <Routes>
       {/* The public documents: one item, one store's own page, and the
@@ -91,6 +94,7 @@ export default function App() {
       >
         <Route index element={<Overview />} />
         <Route path="listings" element={<Listings />} />
+        <Route path="listings/import" element={<ImportListings />} />
         <Route path="submissions" element={<Submissions />} />
         <Route path="orders" element={<Orders />} />
         <Route path="orders/:orderId" element={<OrderDetail />} />

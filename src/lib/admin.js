@@ -97,6 +97,12 @@ export const setStoreAddon = (tenantId, body) => call(`/tenants/${tenantId}/addo
 export const setStoreLimit = (tenantId, body) => call(`/tenants/${tenantId}/limit`, { method: 'POST', body });
 export const fetchTemplates = () => call('/templates');
 export const saveTemplate = (template) => call('/templates', { method: 'POST', body: template });
+export const fetchWhatsapp = () => call('/whatsapp');
+export const addWhatsappNumber = (label) => call('/whatsapp/numbers', { method: 'POST', body: { label } });
+export const fetchWhatsappNumber = (session) => call(`/whatsapp/numbers/${session}`);
+// action: 'link', 'use' or 'remove'
+export const changeWhatsappNumber = (session, action) => call(`/whatsapp/numbers/${session}/${action}`, { method: 'POST', body: {} });
+export const saveWhatsappSettings = (body) => call('/whatsapp/settings', { method: 'POST', body });
 export const fetchJobs = () => call('/jobs');
 export const retryJob = (id) => call(`/jobs/${id}/retry`, { method: 'POST', body: {} });
 
@@ -153,6 +159,11 @@ export const AUDIT_LABELS = {
   'addon.update': 'Changed an add-on',
   'template.create': 'Made a new listing template',
   'template.update': 'Changed a listing template',
+  'whatsapp.number_added': 'Added a WhatsApp number',
+  'whatsapp.number_linking': 'Started linking a WhatsApp number',
+  'whatsapp.number_switched': 'Moved stores to another WhatsApp number',
+  'whatsapp.number_removed': 'Removed a WhatsApp number',
+  'whatsapp.settings': 'Changed the WhatsApp alerts or limits',
   'job.retry': 'Retried a background job',
   'tenant.details': 'Edited a store’s details',
   'payouts.pause': 'Paused a store’s payouts',

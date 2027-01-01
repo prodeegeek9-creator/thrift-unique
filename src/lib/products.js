@@ -19,12 +19,12 @@ const LIST_COLUMNS =
 // The editor needs the negotiation settings and the body copy as well.
 const DETAIL_COLUMNS =
   LIST_COLUMNS + ', description, category, allow_negotiation, min_discount_pct, updated_at, ' +
-  'template_id, attributes';
+  'template_id, attributes, videos';
 
 // The filter chips are All / Active / Sold, so 'draft' and 'archived' are
-// reachable only by asking for them by name. A draft is a listing the bot
-// started and the seller never finished; showing those in the default view
-// would make the count disagree with what they think they have for sale.
+// reached by asking for them. A draft is one saved for later on WhatsApp, or a
+// row of an imported file with something missing; its chip shows when there
+// are any.
 const FILTERS = {
   all: ['draft', 'active', 'sold'],
   active: ['active'],
@@ -56,13 +56,13 @@ export async function fetchListings(tenantId, { filter = 'all', search = '' } = 
 // The numbers on the filter chips: All (25), Active (18), Sold (7).
 //
 // head: true with count means Postgres returns the count and no rows at all,
-// which is three cheap queries instead of pulling the whole catalogue to
+// which is four cheap queries instead of pulling the whole catalogue to
 // length-check it in the browser.
 export async function fetchListingCounts(tenantId) {
-  if (!tenantId) return { all: 0, active: 0, sold: 0 };
+  if (!tenantId) return { all: 0, active: 0, sold: 0, draft: 0 };
 
   const counts = await Promise.all(
-    ['all', 'active', 'sold'].map(async (key) => {
+    ['all', 'active', 'sold', 'draft'].map(async (key) => {
       const { count, error } = await supabase
         .from('products')
         .select('id', { count: 'exact', head: true })
@@ -154,6 +154,11 @@ export async function fetchLastTemplate(tenantId) {
 // (worker/routes/listings.js).
 export const saveListing = (tenantId, listing) =>
   callWorker('/api/listings/save', { body: { tenant: tenantId, ...listing } });
+
+// A file of listings (worker/routes/imports.js), and how the last ones went.
+export const startImport = (tenantId, body) => callWorker('/api/imports', { body: { tenant: tenantId, ...body } });
+export const fetchImports = async (tenantId) =>
+  (await callWorker(`/api/imports?tenant=${tenantId}`, { method: 'GET' })).imports;
 
 // Sold somewhere else: all of it.
 export const markSold = (tenantId, id) =>

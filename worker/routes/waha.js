@@ -29,6 +29,8 @@ import { provisionStore } from '../lib/provision.js';
 import { saveListing } from '../lib/saveListing.js';
 import { refusalIn } from '../lib/limits.js';
 import { GiveUp } from '../lib/giveUp.js';
+import { isPlatformSession } from '../lib/platformNumbers.js';
+import { takeForAi } from './aiBot.js';
 import { accountForCode } from './signup.js';
 import { optinCodeIn, optinConfigured, confirmOptin } from '../lib/automateNaija.js';
 import { intakeStep, receivedMessage, newSubmissionMessage, INTAKE_STATES, SELL } from '../lib/intake.js';
@@ -83,9 +85,8 @@ import {
   postImageStatus,
   sendImage,
   createSession,
+  openForLinking,
   getSession,
-  startSession,
-  stopSession,
   deleteSession,
   getQR,
   requestPairingCode,
@@ -120,12 +121,12 @@ import {
 // the store an item to sell for them, which is the intake conversation in
 // lib/intake.js and nothing else.
 
-export async function handleWaha(request, env, path) {
+export async function handleWaha(request, env, path, ctx) {
   const method = request.method;
   const rest = path.slice('/api/waha'.length) || '/';
 
   if (rest === '/webhook' && method === 'POST') {
-    return webhook(request, env);
+    return webhook(request, env, ctx);
   }
 
   if (rest === '/session') {
@@ -155,7 +156,7 @@ export async function handleWaha(request, env, path) {
 // recorded, every later failure is logged and swallowed rather than turned
 // into a status code that asks for the whole thing again. A wrong secret is
 // the one thing that gets a refusal.
-async function webhook(request, env) {
+async function webhook(request, env, ctx) {
   const cfg = require_(env, 'supabaseUrl', 'serviceKey');
 
   // Every link the bot sends a seller is built from this. Falls back to the
@@ -182,12 +183,14 @@ async function webhook(request, env) {
   // The listing flow lives on the platform session only — see the note at the
   // top of this file. A store's own session runs the item intake and the
   // WhatsApp checkout, when asked.
-  if (event.session !== cfg.wahaSession) {
+  if (!isPlatformSession(cfg, event.session)) {
     return storeSession(cfg, event);
   }
+  // A message to a spare number is answered from that number.
+  cfg.wahaSession = event.session;
   if (event.kind === 'outgoing') return json({ ok: true, ignored: 'our own message' });
 
-  return message(cfg, event);
+  return message(cfg, event, ctx);
 }
 
 // Which secret applies depends on which session sent the event, so the session
@@ -198,7 +201,7 @@ async function checkSecret(request, cfg, session) {
   const presented = request.headers.get('X-Thrift-Secret') || '';
   if (!presented) return false;
 
-  if (session && session === cfg.wahaSession) {
+  if (isPlatformSession(cfg, session)) {
     return Boolean(cfg.wahaWebhookSecret) && timingSafeEqual(presented, cfg.wahaWebhookSecret);
   }
 
@@ -258,7 +261,7 @@ async function recordStatus(cfg, event) {
   return json({ ok: true, status: event.status });
 }
 
-async function message(cfg, event) {
+async function message(cfg, event, ctx) {
   // Replies still go to event.from as delivered; only the store lookup needs
   // the number. An unresolvable privacy id is ignored rather than told "no
   // store for this number", which could be untrue for a real seller.
@@ -323,6 +326,17 @@ async function message(cfg, event) {
   );
   if (!logged) return json({ ok: true, replayed: true });
 
+  // A store with AI listings: what was sent is read together with whatever
+  // came with it (routes/aiBot.js).
+  if (await takeForAi(cfg, tenant, event, externalId, ctx)) return json({ ok: true });
+
+  await guidedTurn(cfg, tenant, event);
+  return json({ ok: true });
+}
+
+// One message through the question-by-question listing flow (lib/bot.js):
+// every store without AI listings, and the way back for those with them.
+export async function guidedTurn(cfg, tenant, event) {
   const conversation = await db(cfg).one(
     'bot_conversations',
     `tenant_id=eq.${tenant.id}&chat_id=eq.${encodeURIComponent(event.from)}` +
@@ -365,8 +379,6 @@ async function message(cfg, event) {
   if (result.action?.type === 'share_kit') {
     await sendShareKit(cfg, tenant, event.from, result.action);
   }
-
-  return json({ ok: true });
 }
 
 // SHARE, or SHARE <code>: the item's photos and a caption, for the owner to
@@ -512,6 +524,11 @@ async function listItem(cfg, tenant, chatId, action) {
     return;
   }
 
+  await afterListed(cfg, tenant, chatId, product);
+}
+
+// A listing has just been saved as live: post it, and say so.
+export async function afterListed(cfg, tenant, chatId, product) {
   // Before approval the product and store pages answer "not found" (both
   // RPCs want a live store), so there is nothing to link to or post yet.
   if (tenant.status === 'onboarding') {
@@ -660,7 +677,7 @@ async function recordPost(cfg, tenant, product, posted, error) {
   }
 }
 
-async function persist(cfg, tenant, chatId, previous, result) {
+export async function persist(cfg, tenant, chatId, previous, result) {
   const patch = { state: result.state, draft: result.draft ?? {} };
 
   if (previous) {
@@ -2483,45 +2500,9 @@ async function linkSession(request, env) {
   const name = sessionName(tenant);
 
   try {
-    const existing = await getSession(cfg, name);
-    if (!existing) {
-      await createSession(cfg, tenant, {
-        webhookUrl: `${cfg.publicOrigin}/api/waha/webhook`,
-        secret,
-      });
-    } else if (['FAILED', 'STOPPED', 'STARTING'].includes(existing.status)) {
-      // STARTING counts as dead here: the dashboard only offers Link again
-      // once a session has sat in STARTING for a minute without a QR, and
-      // starting a session that is already starting does nothing, so without
-      // this the seller could never get past it.
-      //
-      // A dead session is made again from nothing, the way the first link was:
-      // one that WhatsApp logged out keeps its old login, and stopping and
-      // starting it just fails again without ever showing a QR. If it cannot
-      // be made again, fall back to stopping it, which WAHA requires before
-      // it will start a session that failed.
-      let fresh = false;
-      try {
-        await deleteSession(cfg, name);
-        await createSession(cfg, tenant, {
-          webhookUrl: `${cfg.publicOrigin}/api/waha/webhook`,
-          secret,
-        });
-        fresh = true;
-      } catch (err) {
-        if (!(err instanceof WahaError)) throw err;
-        console.warn('waha session rebuild failed, restarting it instead:', err.message);
-      }
-      if (!fresh) {
-        await stopSession(cfg, name).catch((err) => {
-          if (!(err instanceof WahaError)) throw err;
-        });
-      }
-    }
-    await startSession(cfg, name).catch((err) => {
-      // Starting a session that is already running is a 4xx, not a problem.
-      if (!(err instanceof WahaError)) throw err;
-    });
+    await openForLinking(cfg, name, () =>
+      createSession(cfg, tenant, { webhookUrl: `${cfg.publicOrigin}/api/waha/webhook`, secret })
+    );
   } catch (err) {
     console.error('waha link failed:', err?.message ?? err);
     return json({ error: 'Could not reach WhatsApp. Try again shortly.' }, 502);

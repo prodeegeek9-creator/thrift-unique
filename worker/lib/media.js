@@ -13,12 +13,21 @@ export const BUCKET = 'product-images';
 // content-length cannot be used to make the Worker chew through memory.
 const MAX_BYTES = 8 * 1024 * 1024;
 
+// A listing's video, in its own bucket (migration 0058): WhatsApp sends up to
+// 16 MB, and the whole of it is held in memory on the way through.
+export const VIDEO_BUCKET = 'product-videos';
+export const MAX_VIDEO = 16 * 1024 * 1024;
+
 const EXTENSIONS = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+  'video/3gpp': '3gp',
 };
 
 export class MediaError extends Error {}
@@ -73,8 +82,8 @@ export function mediaRequest(cfg, url) {
   return { url: parsed.href, headers: {} };
 }
 
-// Fetch from WAHA, upload to Supabase, return the storage path.
-export async function storeImage(cfg, tenantId, { url, mimetype }) {
+// What somebody sent, out of WAHA: { bytes, type }. Refused over `max` bytes.
+export async function fetchMedia(cfg, { url, mimetype }, max = MAX_BYTES) {
   if (!url) throw new MediaError('No media URL');
 
   const source = mediaRequest(cfg, url);
@@ -82,17 +91,27 @@ export async function storeImage(cfg, tenantId, { url, mimetype }) {
   if (!res.ok) throw new MediaError(`Could not fetch media: ${res.status}`);
 
   const declared = Number(res.headers.get('content-length') ?? 0);
-  if (declared > MAX_BYTES) throw new MediaError(`Image too large: ${declared} bytes`);
+  if (declared > max) throw new MediaError(`File too large: ${declared} bytes`);
 
   const bytes = new Uint8Array(await res.arrayBuffer());
   // Checked again after reading: content-length is a claim, not a fact.
-  if (bytes.byteLength > MAX_BYTES) throw new MediaError(`Image too large: ${bytes.byteLength} bytes`);
-  if (!bytes.byteLength) throw new MediaError('Empty image');
+  if (bytes.byteLength > max) throw new MediaError(`File too large: ${bytes.byteLength} bytes`);
+  if (!bytes.byteLength) throw new MediaError('Empty file');
 
-  const type = res.headers.get('content-type')?.split(';')[0] || mimetype || 'image/jpeg';
+  return { bytes, type: res.headers.get('content-type')?.split(';')[0] || mimetype || 'application/octet-stream' };
+}
+
+// Fetch from WAHA, upload to Supabase, return the storage path.
+export async function storeImage(cfg, tenantId, { url, mimetype }) {
+  const { bytes, type } = await fetchMedia(cfg, { url, mimetype: mimetype || 'image/jpeg' });
   if (!type.startsWith('image/')) throw new MediaError(`Not an image: ${type}`);
-
   return upload(cfg, storagePath(tenantId, type), bytes, type);
+}
+
+export async function storeVideo(cfg, tenantId, bytes, type) {
+  const plain = String(type).split(';')[0].trim().toLowerCase();
+  const kind = plain.startsWith('video/') && EXTENSIONS[plain] ? plain : 'video/mp4';
+  return upload(cfg, storagePath(tenantId, kind), bytes, kind, VIDEO_BUCKET);
 }
 
 // Bytes we already have — a reviewed photo moving out of the private
@@ -104,8 +123,8 @@ export async function storeBytes(cfg, tenantId, bytes, type = 'image/jpeg') {
   return upload(cfg, storagePath(tenantId, contentType), bytes, contentType);
 }
 
-async function upload(cfg, path, bytes, contentType) {
-  const res = await fetch(`${cfg.supabaseUrl}/storage/v1/object/${BUCKET}/${path}`, {
+async function upload(cfg, path, bytes, contentType, bucket = BUCKET) {
+  const res = await fetch(`${cfg.supabaseUrl}/storage/v1/object/${bucket}/${path}`, {
     method: 'POST',
     headers: {
       apikey: cfg.serviceKey,

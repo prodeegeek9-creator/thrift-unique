@@ -17,6 +17,7 @@ const TONES = {
   refunded: { label: 'Refunded', tone: 'red' },
 
   // Listings
+  draft: { label: 'Draft', tone: 'amber' },
   active: { label: 'Active', tone: 'green' },
   pending: { label: 'Pending review', tone: 'amber' },
   sold: { label: 'Sold', tone: 'neutral' },

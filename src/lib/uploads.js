@@ -26,6 +26,25 @@ export async function uploadListingPhoto(tenantId, file) {
   return path;
 }
 
+// Sent as it is: a phone can't shrink a video in the browser. The type and
+// size are the bucket's own limits (migration 0058), said before the upload
+// rather than after it.
+const VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp' };
+const MAX_VIDEO_MB = 16;
+
+export async function uploadListingVideo(tenantId, file) {
+  if (!tenantId) throw new Error('No store');
+  const ext = VIDEO_TYPES[file?.type];
+  if (!ext) throw new Error('That is not a video we can show. Use an MP4.');
+  if (file.size > MAX_VIDEO_MB * 1024 * 1024) {
+    throw new Error(`That video is over ${MAX_VIDEO_MB} MB. Make it shorter, or send it on WhatsApp first and use that copy.`);
+  }
+  const path = `${tenantId}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await supabase.storage.from('product-videos').upload(path, file, { contentType: file.type, upsert: false });
+  if (error) throw error;
+  return path;
+}
+
 async function shrink(file) {
   let bitmap;
   try {

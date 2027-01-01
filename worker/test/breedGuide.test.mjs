@@ -50,7 +50,7 @@ test('the breed goes out as text only, asked for as strict JSON, and comes back 
     assert.equal(calls[0].url, 'https://api.openai.com/v1/chat/completions');
     assert.equal(calls[0].init.headers.Authorization, 'Bearer sk-test');
     const sent = JSON.parse(calls[0].init.body);
-    assert.equal(sent.model, 'gpt-4o-mini');
+    assert.equal(sent.model, 'gpt-6-luna');
     assert.equal(typeof sent.messages[0].content, 'string');
     assert.match(sent.messages[0].content, /Breed name: "Cane Corso"/);
     assert.equal(sent.response_format.json_schema.strict, true);

@@ -18,6 +18,8 @@ import { split } from '../lib/money.js';
 import {
   listPlans, savePlan, saveAddon, storeEntitlements, setStoreAddon, setStoreLimit, listTemplates, saveTemplate, listJobs, retryJob,
 } from './adminCore.js';
+import { addNumber, linkNumber, numberStatus, removeNumber, saveWhatsappSettings, useNumber, whatsappOverview } from './adminWhatsapp.js';
+import { describe } from './healthCheck.js';
 import { listTeam, addToTeam, changeTeam, teamLink } from './adminTeam.js';
 import { aiLog, botLog } from './adminLogs.js';
 import { generateInvite } from '../lib/accounts.js';
@@ -78,6 +80,19 @@ export async function handleAdmin(request, env, path) {
   if (rest === '/addons' && method === 'POST') return saveAddon(request, cfg, op);
   if (rest === '/templates' && method === 'GET') return listTemplates(cfg);
   if (rest === '/templates' && method === 'POST') return saveTemplate(request, cfg, op);
+  // Vendwyze's own WhatsApp numbers (routes/adminWhatsapp.js).
+  if (rest === '/whatsapp' && method === 'GET') return whatsappOverview(cfg);
+  if (rest === '/whatsapp/settings' && method === 'POST') return saveWhatsappSettings(request, cfg, op);
+  if (rest === '/whatsapp/numbers' && method === 'POST') return addNumber(request, cfg, op);
+  const numbered = rest.match(/^\/whatsapp\/numbers\/([a-z0-9_-]{2,51})(?:\/(link|use|remove))?$/);
+  if (numbered) {
+    cfg.publicOrigin = originOf(request, cfg);
+    if (!numbered[2] && method === 'GET') return numberStatus(cfg, op, numbered[1]);
+    if (numbered[2] === 'link' && method === 'POST') return linkNumber(cfg, op, numbered[1]);
+    if (numbered[2] === 'use' && method === 'POST') return useNumber(cfg, op, numbered[1]);
+    if (numbered[2] === 'remove' && method === 'POST') return removeNumber(cfg, op, numbered[1]);
+  }
+
   if (rest === '/jobs' && method === 'GET') return listJobs(cfg);
   const job = rest.match(/^\/jobs\/([0-9a-f-]{36})\/retry$/i);
   if (job && method === 'POST') return retryJob(request, cfg, op, job[1]);
@@ -149,6 +164,10 @@ async function overview(cfg, request) {
     db(cfg).select('payment_problems', 'resolved_at=is.null&select=kind'),
     db(cfg).select('refunds', 'status=eq.failed&select=id'),
   ]);
+  // Stores' own numbers are on the WhatsApp page; here, what stops everybody.
+  const down = await db(cfg)
+    .select('service_health', 'ok=eq.false&tenant_id=is.null&select=key')
+    .catch(() => []);
   const lastRun = await db(cfg).one('reconciliation_runs', 'select=ran_at,error&order=ran_at.desc').catch(() => null);
 
   const gross = sum(orders, (o) => Number(o.amount));
@@ -187,6 +206,7 @@ async function overview(cfg, request) {
     },
     openDisputes: disputes.length,
     platform,
+    down: down.map((d) => describe(d.key)),
     // Money the platform owes stores and has not yet got to them. `stuck` is
     // the number to act on: Paystack refused, or it ran out of attempts.
     payouts: {

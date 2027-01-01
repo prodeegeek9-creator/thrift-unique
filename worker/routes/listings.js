@@ -39,6 +39,7 @@ export async function handleListings(request, env, path, ctx) {
 }
 
 const MAX_PHOTOS = 4;
+const MAX_VIDEOS = 1;
 const MAX_QUANTITY = 9999;
 const MAX_PRICE = 9_999_999_999; // products.price is numeric(12,2)
 const CONDITIONS = ['brand_new', 'excellent', 'good', 'fair'];
@@ -63,7 +64,7 @@ async function save(request, env, ctx) {
 
   const [existing, template] = await Promise.all([
     id
-      ? db(cfg).one('products', `id=eq.${id}&tenant_id=eq.${tenantId}&select=id,status,condition,images,template_id,attributes`)
+      ? db(cfg).one('products', `id=eq.${id}&tenant_id=eq.${tenantId}&select=id,status,condition,images,videos,template_id,attributes`)
       : null,
     // Everybody's, or this store's own.
     body.template_id
@@ -97,6 +98,12 @@ async function save(request, env, ctx) {
   if (images.length > Math.max(MAX_PHOTOS, before.length)) return bad(`Up to ${MAX_PHOTOS} photos.`);
   if (!images.every((p) => ours(p) || before.includes(p))) return bad('One of those photos is not yours. Add it again.');
 
+  // Left out by a page that was open since before videos: kept as they are.
+  const hadVideos = existing?.videos ?? [];
+  const videos = Array.isArray(body.videos) ? [...new Set(body.videos)] : hadVideos;
+  if (videos.length > Math.max(MAX_VIDEOS, hadVideos.length)) return bad('One video for each listing.');
+  if (!videos.every((p) => ours(p) || hadVideos.includes(p))) return bad('That video is not yours. Add it again.');
+
   const usesCondition = template ? template.uses_condition : true;
   const condition = usesCondition ? body.condition ?? existing?.condition ?? 'good' : null;
   if (usesCondition && !CONDITIONS.includes(condition)) return bad('Pick a condition.');
@@ -111,9 +118,9 @@ async function save(request, env, ctx) {
     const checked = checkAttributes(fields, body.attributes ?? {});
     const stored = existing?.attributes ?? {};
     const foreign = fields.find(
-      (f) => f.type === 'image' && checked.attributes[f.key] && !ours(checked.attributes[f.key]) && checked.attributes[f.key] !== stored[f.key]
+      (f) => ['image', 'video'].includes(f.type) && checked.attributes[f.key] && !ours(checked.attributes[f.key]) && checked.attributes[f.key] !== stored[f.key]
     );
-    if (foreign) checked.problems.push({ key: foreign.key, message: `Add the photo for “${foreign.label}” again.` });
+    if (foreign) checked.problems.push({ key: foreign.key, message: `Add the ${foreign.type === 'image' ? 'photo' : 'video'} for “${foreign.label}” again.` });
     if (checked.problems.length) return bad(checked.problems[0].message, 400, { problems: checked.problems });
     // Answers to a field since taken out of this template are kept, in case it
     // comes back.
@@ -130,8 +137,11 @@ async function save(request, env, ctx) {
   if (body.quantity != null) {
     quantity = Number(body.quantity);
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) return bad('Enter how many you have, e.g. 1.');
-    if (existing && existing.status !== 'active') return bad("This listing isn't live, so it has no stock to change.", 409);
+    if (existing && !['active', 'draft'].includes(existing.status)) return bad("This listing isn't live, so it has no stock to change.", 409);
   }
+
+  // A draft goes live only when the seller says so.
+  const publish = body.publish === true && existing?.status === 'draft';
 
   const allow = body.allow_negotiation === true;
   const fields = {
@@ -140,6 +150,8 @@ async function save(request, env, ctx) {
     price,
     condition,
     images,
+    videos,
+    ...(publish ? { status: 'active' } : {}),
     allow_negotiation: allow,
     template_id: template?.id ?? null,
     template_version: template?.version ?? null,
@@ -147,7 +159,7 @@ async function save(request, env, ctx) {
     ...(quantity != null ? { quantity_available: quantity } : {}),
   };
 
-  const post = !id && body.post_status === true;
+  const post = (!id || publish) && body.post_status === true;
   let product;
   try {
     product = await saveListing(cfg, tenantId, fields, {

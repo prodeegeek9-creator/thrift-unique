@@ -18,7 +18,7 @@ import { formatNaira, parseNaira } from '../lib/money.js';
 import { keys, tenantScope } from '../lib/queryKeys.js';
 import { createPaymentLink } from '../lib/checkout.js';
 import { checkAttributes } from '../../shared/templates.js';
-import TemplateFields from './TemplateFields.jsx';
+import TemplateFields, { MediaPicker } from './TemplateFields.jsx';
 
 // Adding or editing a listing from the dashboard.
 //
@@ -47,6 +47,7 @@ const EMPTY = {
   description: '',
   allowNegotiation: false,
   images: [],
+  videos: [],
   templateId: null,
   attributes: {},
 };
@@ -63,6 +64,8 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
   const [form, setForm] = useState(EMPTY);
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState(null);
+  // Which of a draft's two buttons was pressed.
+  const publishing = useRef(false);
 
   const { data: existing, isLoading } = useQuery({
     queryKey: keys.listing(tenantId, listingId),
@@ -74,12 +77,14 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
     if (!existing) return;
     setForm({
       title: existing.title ?? '',
-      price: String(Number(existing.price)),
+      // A draft may have neither yet: 0 is how the table says so.
+      price: Number(existing.price) ? String(Number(existing.price)) : '',
       quantity: String(existing.quantity_available ?? 1),
-      condition: existing.condition ?? 'good',
+      condition: existing.condition ?? (existing.status === 'draft' ? '' : 'good'),
       description: existing.description ?? '',
       allowNegotiation: Boolean(existing.allow_negotiation),
       images: existing.images ?? [],
+      videos: existing.videos ?? [],
       templateId: existing.template_id ?? null,
       attributes: existing.attributes ?? {},
     });
@@ -125,9 +130,10 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
       const fields = {
         title: form.title,
         price: parseNaira(form.price, MAX_PRICE),
-        condition: form.condition,
+        condition: form.condition || null,
         description: form.description,
         images: form.images,
+        videos: form.videos,
         template_id: template?.id ?? null,
         attributes: form.attributes,
         allow_negotiation: form.allowNegotiation,
@@ -139,11 +145,12 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
           ...fields,
           // Only when it was changed here, and from what: one may have sold
           // while this was open.
-          ...(live && quantity !== existing.quantity_available
+          ...(hasStock && quantity !== existing.quantity_available
             ? { quantity, expect_quantity: existing.quantity_available }
             : {}),
+          ...(draft && publishing.current ? { publish: true, post_status: alsoPost && canPost } : {}),
         });
-        return 'Listing updated';
+        return !draft ? 'Listing updated' : publishing.current ? 'Your listing is live' : 'Draft saved';
       }
 
       // The Status post goes out by itself after this, and is tried again if
@@ -202,6 +209,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
     if (parseNaira(form.price, MAX_PRICE) == null) return setError('Enter a price, e.g. 35000 or 35k.');
     if (hasStock && !/^[1-9]\d{0,3}$/.test(form.quantity.trim())) return setError('Enter how many you have, e.g. 1.');
     if (!form.images.length) return setError('Add at least one photo.');
+    if (usesCondition && !form.condition) return setError('Pick the condition.');
     if (uploading) return setError('Wait for the photos to finish uploading.');
     const problem = template ? checkAttributes(template.fields, form.attributes).problems[0] : null;
     if (problem) return setError(problem.message);
@@ -212,8 +220,9 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
   const price = parseNaira(form.price, MAX_PRICE);
   const usesCondition = !template || template.uses_condition;
   const live = existing?.status === 'active';
+  const draft = existing?.status === 'draft';
   // A sold or removed listing has no stock to set.
-  const hasStock = !listingId || live;
+  const hasStock = !listingId || live || draft;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-4">
@@ -224,7 +233,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-ink">
-              {listingId ? 'Edit listing' : 'Add a product'}
+              {draft ? 'Finish this listing' : listingId ? 'Edit listing' : 'Add a product'}
             </h2>
             {listingId && existing?.public_code ? (
               <p className="mt-0.5 text-xs text-muted">Code {existing.public_code}</p>
@@ -319,6 +328,17 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
               />
             </div>
 
+            <div className="mt-3">
+              <span className="mb-1 block text-xs font-medium text-muted">Video (optional, up to 16 MB)</span>
+              <MediaPicker
+                kind="video"
+                tenantId={tenantId}
+                name="Video of the item"
+                value={form.videos[0]}
+                onChange={(path) => setForm((f) => ({ ...f, videos: path ? [path] : [] }))}
+              />
+            </div>
+
             <Field label="Item name">
               <input
                 type="text"
@@ -347,6 +367,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
                     onChange={(e) => setForm((f) => ({ ...f, condition: e.target.value }))}
                     className={INPUT}
                   >
+                    {form.condition ? null : <option value="">Choose…</option>}
                     {CONDITIONS.map((c) => (
                       <option key={c.value} value={c.value}>
                         {c.label}
@@ -400,7 +421,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
               Buyers can make an offer
             </label>
 
-            {!listingId ? (
+            {!listingId || draft ? (
               <label className={`mt-2 flex items-center gap-2 text-sm ${canPost ? 'text-ink' : 'text-muted'}`}>
                 <input
                   type="checkbox"
@@ -419,10 +440,25 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
             <button
               type="submit"
               disabled={busy || uploading > 0}
+              onClick={() => {
+                publishing.current = true;
+              }}
               className="mt-5 w-full rounded-pill bg-green py-2.5 text-sm font-semibold text-white disabled:opacity-60"
             >
-              {save.isPending ? 'Saving…' : listingId ? 'Save changes' : 'Add product'}
+              {save.isPending ? 'Saving…' : draft ? 'Put it on sale' : listingId ? 'Save changes' : 'Add product'}
             </button>
+            {draft ? (
+              <button
+                type="submit"
+                disabled={busy || uploading > 0}
+                onClick={() => {
+                  publishing.current = false;
+                }}
+                className="mt-2 w-full rounded-pill border border-line py-2.5 text-sm font-semibold text-ink disabled:opacity-60"
+              >
+                Save and keep as a draft
+              </button>
+            ) : null}
 
             {listingId && live ? (
               <button

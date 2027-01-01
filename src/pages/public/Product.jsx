@@ -5,7 +5,7 @@ import { formatNaira } from '../../lib/money.js';
 import BrandMark from '../../components/ui/BrandMark.jsx';
 import LogoLoader from '../../components/ui/LogoLoader.jsx';
 import SiteFooter from '../../components/layout/SiteFooter.jsx';
-import { firstImage, imageUrl } from '../../lib/images.js';
+import { firstImage, imageUrl, videoUrl } from '../../lib/images.js';
 import { showAttribute } from '../../../shared/templates.js';
 import { fetchPublicStore } from '../../lib/tenants.js';
 import { checkoutEnabled } from '../../lib/checkout.js';
@@ -126,6 +126,20 @@ export default function Product() {
           className="aspect-square w-full rounded-card object-cover"
         />
       ) : null}
+
+      {(product.videos ?? []).map((path) => (
+        <video
+          key={path}
+          src={videoUrl(path)}
+          poster={firstImage(product) ?? undefined}
+          controls
+          // Nothing is downloaded until they press play.
+          preload="none"
+          playsInline
+          aria-label={`Video of ${product.title}`}
+          className="mt-3 max-h-96 w-full rounded-card bg-ink"
+        />
+      ))}
 
       <div className="mt-4">
         <h1 className="font-display text-xl font-semibold text-ink">{product.title}</h1>
@@ -253,10 +267,10 @@ function Frame({ children, wide = false }) {
 }
 
 // The answers to what this kind of listing asks for (its template): a car's
-// make, year and mileage. Extra photos go last, full width.
+// make, year and mileage. Extra photos and videos go last, full width.
 function Details({ fields, attributes }) {
-  const shown = fields.filter((f) => f.type !== 'image' && showAttribute(f, attributes[f.key]) != null);
-  const photos = fields.filter((f) => f.type === 'image' && attributes[f.key]);
+  const shown = fields.filter((f) => showAttribute(f, attributes[f.key]) != null);
+  const photos = fields.filter((f) => ['image', 'video'].includes(f.type) && attributes[f.key]);
   if (!shown.length && !photos.length) return null;
   return (
     <>
@@ -275,7 +289,11 @@ function Details({ fields, attributes }) {
       {photos.map((f) => (
         <figure key={f.key} className="mt-4">
           <figcaption className="mb-1 text-xs text-muted">{f.label}</figcaption>
-          <img src={imageUrl(attributes[f.key])} alt={f.label} loading="lazy" className="w-full rounded-card" />
+          {f.type === 'video' ? (
+            <video src={videoUrl(attributes[f.key])} aria-label={f.label} controls preload="none" playsInline className="max-h-96 w-full rounded-card bg-ink" />
+          ) : (
+            <img src={imageUrl(attributes[f.key])} alt={f.label} loading="lazy" className="w-full rounded-card" />
+          )}
         </figure>
       ))}
     </>
