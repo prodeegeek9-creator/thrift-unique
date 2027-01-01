@@ -118,6 +118,8 @@ export const newTeamLink = (userId) => call(`/team/${userId}/link`, { method: 'P
 export const newMemberLink = (tenantId, userId) =>
   call(`/tenants/${tenantId}/members/${userId}/link`, { method: 'POST', body: {} });
 
+export const setPetSite = (tenantId, own) => call(`/tenants/${tenantId}/pet-site`, { method: 'POST', body: { own } });
+
 export const setPayoutsPaused = (tenantId, paused) =>
   call(`/tenants/${tenantId}/payouts-paused`, { method: 'POST', body: { paused } });
 
@@ -166,6 +168,8 @@ export const AUDIT_LABELS = {
   'whatsapp.settings': 'Changed the WhatsApp alerts or limits',
   'job.retry': 'Retried a background job',
   'tenant.details': 'Edited a store’s details',
+  'pet_site.own': 'Gave a pet store’s site its own connection',
+  'pet_site.shared': 'Put a pet store’s site back on the shared settings',
   'payouts.pause': 'Paused a store’s payouts',
   'payouts.resume': 'Resumed a store’s payouts',
   'payouts.retry': 'Retried a payout',

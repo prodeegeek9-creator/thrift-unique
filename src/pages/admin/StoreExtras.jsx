@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useToast } from '../../lib/ToastContext.jsx';
-import { setStoreAddon, setStoreLimit } from '../../lib/admin.js';
+import { setPetSite, setStoreAddon, setStoreLimit } from '../../lib/admin.js';
 import { formatNaira } from '../../lib/money.js';
 import { Box, FIELD, SaveRow } from './form.jsx';
 
@@ -174,6 +174,45 @@ export function LimitsCard({ tenant, entitlements, isOwner, onSaved }) {
           ) : null}
           <SaveRow busy={save.isPending} onCancel={() => setForm(null)} />
         </form>
+      ) : null}
+    </section>
+  );
+}
+
+// For a store whose pets go to a site of its own. It starts on the settings
+// every pet store shares; its own connection is what lets a second one have a
+// different site.
+export function PetSiteCard({ tenant, petSite, isOwner, onSaved }) {
+  const toast = useToast();
+  const move = useMutation({
+    mutationFn: (own) => setPetSite(tenant.id, own),
+    onSuccess: (_, own) => {
+      toast(own ? 'It has its own connection now' : 'Back on the shared settings', 'success');
+      onSaved();
+    },
+    onError: (e) => toast(e.message, 'error'),
+  });
+  if (!petSite) return null;
+
+  return (
+    <section className="card p-4">
+      <h2 className="text-sm font-semibold text-ink">Pet site</h2>
+      <p className="mt-1 break-all text-xs text-muted">{petSite.url ?? 'Not set up'}</p>
+      <p className="mt-2 text-sm text-ink">{petSite.own ? 'On its own connection.' : 'On the settings shared by all pet stores.'}</p>
+      {isOwner && (petSite.own || petSite.url) ? (
+        <button
+          type="button"
+          disabled={move.isPending}
+          onClick={() => {
+            const ask = petSite.own
+              ? 'Put this store back on the shared settings?'
+              : 'Give this store its own connection to its site? It uses the same address and key as now, and the site is checked first.';
+            if (confirm(ask)) move.mutate(!petSite.own);
+          }}
+          className="mt-3 w-full rounded-pill border border-line py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 disabled:opacity-50"
+        >
+          {move.isPending ? 'Checking the site…' : petSite.own ? 'Go back to the shared settings' : 'Give it its own connection'}
+        </button>
       ) : null}
     </section>
   );

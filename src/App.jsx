@@ -40,6 +40,7 @@ import Billing from './pages/seller/Billing.jsx';
 import Settings from './pages/seller/Settings.jsx';
 import Help from './pages/seller/Help.jsx';
 import More from './pages/seller/More.jsx';
+import Websites from './pages/seller/Websites.jsx';
 import Activity from './pages/seller/Activity.jsx';
 
 // Lazy: it is the only screen that pulls in Recharts, and that library is
@@ -141,6 +142,16 @@ export default function App() {
         />
 
         <Route path="channels" element={<Channels />} />
+        <Route
+          path="websites"
+          element={
+            <RequireFeature flag="catalog_sync">
+              <RequireStaffRole min="manager">
+                <Websites />
+              </RequireStaffRole>
+            </RequireFeature>
+          }
+        />
         <Route
           path="activity"
           element={

@@ -16,7 +16,7 @@ import {
   recordPlanPayment,
   newMemberLink,
 } from '../../lib/admin.js';
-import { AddonsCard, LimitsCard } from './StoreExtras.jsx';
+import { AddonsCard, LimitsCard, PetSiteCard } from './StoreExtras.jsx';
 import { payoutStatusLabel } from '../../lib/payouts.js';
 import { formatNaira } from '../../lib/money.js';
 import { dateOnly, relative } from '../../lib/time.js';
@@ -242,6 +242,7 @@ export default function AdminTenantDetail({ operator }) {
           <BillingCard tenant={tenant} billing={billing} isOwner={isOwner} onSaved={invalidate} />
           <AddonsCard {...extras} catalog={catalog} />
           <LimitsCard {...extras} />
+          <PetSiteCard {...extras} petSite={data.petSite} />
           <DetailsCard tenant={tenant} isOwner={isOwner} onSaved={invalidate} />
           <TeamCard tenant={tenant} members={members} isOwner={isOwner} />
         </div>

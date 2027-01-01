@@ -11,6 +11,7 @@ import { require_ } from '../lib/env.js';
 import { db } from '../lib/supabase.js';
 import { chatId, sendSlot } from '../lib/waha.js';
 import { petInviteMessage } from '../lib/petIntake.js';
+import { withPetSite } from '../lib/petSite.js';
 import { say, petListingsPaused } from './waha.js';
 
 const MAX_ATTEMPTS = 3;
@@ -69,7 +70,8 @@ export async function sendPetInvites(env, { limit = 10 } = {}) {
         break;
       }
 
-      const browseUrl = cfg.petListingsUrl ? `${new URL(cfg.petListingsUrl).origin}/pets.html` : null;
+      const site = (await withPetSite(cfg, tenant.id)).petListingsUrl;
+      const browseUrl = site ? `${new URL(site).origin}/pets.html` : null;
       const sent = await say(cfg, tenant, chatId(invite.phone), petInviteMessage({ store: tenant.name, browseUrl }), {
         session: tenant.waha_session,
       });

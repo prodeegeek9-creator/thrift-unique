@@ -1,6 +1,7 @@
 import { require_, originOf, config } from '../lib/env.js';
 import { COLUMNS } from '../lib/columns.js';
 import { db } from '../lib/supabase.js';
+import { withPetSite } from '../lib/petSite.js';
 import { json } from '../lib/http.js';
 import { timingSafeEqual } from '../lib/paystack.js';
 import { requireMember, refuseMember, NotMember } from '../lib/member.js';
@@ -31,6 +32,8 @@ import { refusalIn } from '../lib/limits.js';
 import { GiveUp } from '../lib/giveUp.js';
 import { isPlatformSession } from '../lib/platformNumbers.js';
 import { takeForAi } from './aiBot.js';
+import { stockTurn } from './stockBot.js';
+import { itemName, optionsOf, priceOfOption } from '../lib/stock.js';
 import { accountForCode } from './signup.js';
 import { optinCodeIn, optinConfigured, confirmOptin } from '../lib/automateNaija.js';
 import { intakeStep, receivedMessage, newSubmissionMessage, INTAKE_STATES, SELL } from '../lib/intake.js';
@@ -343,6 +346,9 @@ export async function guidedTurn(cfg, tenant, event) {
       '&select=state,draft,updated_at'
   );
 
+  // "Mark the black gown as sold", "how many are left?"
+  if (await stockTurn(cfg, tenant, event.from, conversation, event)) return;
+
   // How many items wait for review, for the menu. Only between listings,
   // where the menu can appear.
   let pendingItems = null;
@@ -455,7 +461,7 @@ async function sendPasswordLink(cfg, tenant, chat) {
 
 // "LINK JBU4PE 30k 08031234567" from a store owner: a checkout link for one
 // of their items, at the agreed price or the listed one, for that buyer.
-async function sendPaymentLink(cfg, tenant, chat, { code, price, phone }) {
+async function sendPaymentLink(cfg, tenant, chat, { code, option: number, price, phone }) {
   if (!cfg.tokenSecret || !cfg.paystackKey) {
     await say(cfg, tenant, chat, "Online payment isn't set up yet, so I can't make payment links. We'll let you know when it is.");
     return;
@@ -466,7 +472,7 @@ async function sendPaymentLink(cfg, tenant, chat, { code, price, phone }) {
   }
   const product = await db(cfg).one(
     'products',
-    `tenant_id=eq.${tenant.id}&public_code=eq.${encodeURIComponent(code)}&select=id,title,price,status`
+    `tenant_id=eq.${tenant.id}&public_code=eq.${encodeURIComponent(code)}&select=id,title,price,status,variant_label`
   );
   if (!product) {
     await say(cfg, tenant, chat, `I can't find an item with the code *${code}* in your store. The code is under each listing, and at the end of its link.`);
@@ -476,9 +482,22 @@ async function sendPaymentLink(cfg, tenant, chat, { code, price, phone }) {
     await say(cfg, tenant, chat, `*${product.title}* isn't for sale any more (${product.status}).`);
     return;
   }
-  const amount = price ?? Number(product.price);
-  const url = await makePaymentLink(cfg, product, amount, { phone });
-  await say(cfg, tenant, chat, paymentLinkMessage({ title: product.title, price: amount, url, phone }));
+  const options = product.variant_label ? await optionsOf(cfg, product.id) : [];
+  const option = options.find((o) => o.number === number && o.quantity > 0) ?? null;
+  if (options.length && !option) {
+    const left = options.filter((o) => o.quantity > 0);
+    await say(
+      cfg,
+      tenant,
+      chat,
+      `*${product.title}* comes in options, so add the one they want to the code:\n\n` +
+        `${left.map((o) => `• *${code}-${o.number}* for ${o.name}`).join('\n')}\n\nFor example: *LINK ${code}-${left[0]?.number ?? 1} ${phone}*`
+    );
+    return;
+  }
+  const amount = price ?? priceOfOption(product, option);
+  const url = await makePaymentLink(cfg, product, amount, { phone, variant: option });
+  await say(cfg, tenant, chat, paymentLinkMessage({ title: itemName(product.title, { variant_name: option?.name }), price: amount, url, phone }));
 }
 
 // What the product actually becomes.
@@ -646,7 +665,7 @@ async function productForPost(cfg, tenant, messageId) {
     `tenant_id=eq.${tenant.id}&message_id=eq.${encodeURIComponent(messageId)}&select=product_id`
   );
   if (!post) return null;
-  return db(cfg).one('products', `id=eq.${post.product_id}&tenant_id=eq.${tenant.id}&select=id,public_code,title,price,status,held_by_ref,held_until`);
+  return db(cfg).one('products', `id=eq.${post.product_id}&tenant_id=eq.${tenant.id}&select=id,public_code,title,price,status,held_by_ref,held_until,variant_label`);
 }
 
 // One row per listing and channel (the table's unique key), updated in place
@@ -1014,13 +1033,15 @@ async function checkout(cfg, event, tenant, conversation) {
   const posted = await productForPost(cfg, tenant, event.quotedId);
   if (posted?.public_code) products[posted.public_code] = posted;
   const quoted = posted?.public_code ?? captioned;
-  for (const code of new Set([typed, quoted].filter(Boolean))) {
+  const asked = conversation?.draft?.pick ?? null;
+  for (const code of new Set([typed, quoted, asked].filter(Boolean))) {
     if (code in products) continue;
     products[code] = await db(cfg).one(
       'products',
-      `tenant_id=eq.${tenant.id}&public_code=eq.${encodeURIComponent(code)}&select=id,public_code,title,price,status,held_by_ref,held_until`
+      `tenant_id=eq.${tenant.id}&public_code=eq.${encodeURIComponent(code)}&select=id,public_code,title,price,status,held_by_ref,held_until,variant_label`
     );
   }
+  for (const p of Object.values(products)) if (p?.variant_label) p.options = await optionsOf(cfg, p.id);
   // Minutes somebody else is paying for each, if they are: not this chat's
   // own cart, whose link a new BUY replaces (lib/reservations.js).
   for (const p of Object.values(products)) {
@@ -1251,8 +1272,9 @@ export async function announceSubmission(cfg, tenant, chat, submission) {
 // is filed here: no submission, no product, no payout.
 
 export async function petListingsOn(cfg, tenant) {
-  if (!cfg.petListingsUrl || !cfg.petListingsKey) return false;
-  return petStore(cfg, tenant);
+  if (!(await petStore(cfg, tenant))) return false;
+  const site = await withPetSite(cfg, tenant.id);
+  return Boolean(site.petListingsUrl && site.petListingsKey);
 }
 
 // The flag alone: a store that takes pets, whether or not the site is set up.
@@ -1276,6 +1298,7 @@ const PAUSED_QUIET_MS = 30 * 60_000;
 // and the conversation is left exactly as it was, so an answer they had
 // started is still there when they come back.
 async function petPaused(cfg, event, tenant, conversation) {
+  cfg = await withPetSite(cfg, tenant.id);
   const logged = await db(cfg).insert(
     'bot_messages',
     { tenant_id: tenant.id, chat_id: event.from, external_id: inboundId(event), direction: 'in', body: event.body ?? null, has_media: Boolean(event.hasMedia) },
@@ -1345,6 +1368,7 @@ async function callReceived(cfg, event) {
     return json({ ok: true, ignored: 'no store for this session' });
   }
   if (!(await petStore(cfg, tenant))) return json({ ok: true, ignored: 'this store takes its own calls' });
+  cfg = await withPetSite(cfg, tenant.id);
 
   // Only people the bot has dealt with are answered at all. A call from anybody
   // else is the owner's own business and is left alone.
@@ -1465,6 +1489,7 @@ async function withMedia(cfg, event) {
 }
 
 async function petIntake(cfg, event, tenant, conversation) {
+  cfg = await withPetSite(cfg, tenant.id);
   event = await withMedia(cfg, event);
   const phone = await phoneFor(cfg, event.session, event.from).catch(() => null);
   const ctx = {

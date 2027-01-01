@@ -4,13 +4,15 @@ import { db, SupabaseError } from './supabase.js';
 // 0056): it refuses the save that would go over, so no route has to remember
 // to check first. These read its answers.
 
+const REFUSALS = ['limit_reached', 'stock_changed', 'consigned', 'pick_option'];
+
 // The database's own words when it refused something, written for the seller;
-// null for any other error. `hint` is 'limit_reached' or 'stock_changed'.
+// null for any other error. `hint` is one of REFUSALS.
 export function refusalIn(err) {
   if (!(err instanceof SupabaseError)) return null;
   try {
     const body = JSON.parse(err.body);
-    if (body?.hint === 'limit_reached' || body?.hint === 'stock_changed') return { hint: body.hint, message: body.message };
+    if (REFUSALS.includes(body?.hint)) return { hint: body.hint, message: body.message };
   } catch {
     // Not JSON: not one of ours.
   }

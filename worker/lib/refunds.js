@@ -5,6 +5,7 @@ import { fetchTransaction } from './paystack.js';
 import { formatNaira } from './bot.js';
 import { chatId } from './waha.js';
 import { putBack } from './reservations.js';
+import { itemName } from './stock.js';
 import { say } from '../routes/waha.js';
 
 // Giving a buyer their money back, through Paystack's refund API.
@@ -281,7 +282,7 @@ async function relistIfFree(cfg, order) {
   const row = await db(cfg).one('orders', `id=eq.${order.id}&tenant_id=eq.${order.tenant_id}&select=stock_taken`);
   if (row?.stock_taken === false) return;
   if (row?.stock_taken === true) {
-    await putBack(cfg, { productId: order.product_id, tenantId: order.tenant_id });
+    await putBack(cfg, { orderId: order.id, tenantId: order.tenant_id });
     return;
   }
   const others = await db(cfg).select(
@@ -354,7 +355,7 @@ async function tellPeople(cfg, order, refund, knownTenant) {
   ]);
   if (!tenant) return;
 
-  const title = product?.title ?? 'your item';
+  const title = itemName(product?.title ?? 'your item', order);
   const to = chatId(buyer?.phone);
   if (to && refund.status !== 'failed') {
     const own = tenant.waha_session && tenant.waha_status === 'WORKING' ? { session: tenant.waha_session } : {};

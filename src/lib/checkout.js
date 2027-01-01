@@ -29,7 +29,7 @@ export async function checkoutEnabled() {
   }
 }
 
-// { code } for a product page, or { token } for a payment link, plus the
+// { code, variant? } for a product page (variant: the option's number), or { token } for a payment link, plus the
 // buyer's details. Returns Paystack's checkout URL to send them to.
 export const startCheckout = (body) => publicCall('/api/checkout', { method: 'POST', body });
 
@@ -39,5 +39,5 @@ export const fetchOrderByReference = (reference) => publicCall(`/api/checkout/${
 
 // For the store: a link at a price agreed in chat, that only the buyer on
 // `phone` can pay (worker/lib/paylinks.js).
-export const createPaymentLink = (tenantId, id, price, phone) =>
-  callWorker('/api/listings/payment-link', { body: { tenant: tenantId, id, price, phone } });
+export const createPaymentLink = (tenantId, id, { price, phone, variant = null }) =>
+  callWorker('/api/listings/payment-link', { body: { tenant: tenantId, id, price, phone, variant } });

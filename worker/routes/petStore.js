@@ -12,6 +12,7 @@
 import { config } from '../lib/env.js';
 import { db } from '../lib/supabase.js';
 import { json } from '../lib/http.js';
+import { petSites } from '../lib/petSite.js';
 import { timingSafeEqual } from '../lib/paystack.js';
 import { chatId } from '../lib/waha.js';
 import { say } from './waha.js';
@@ -22,16 +23,23 @@ const OWNER_PER_HOUR = 60;
 
 export async function handlePetStoreSend(request, env) {
   const cfg = config(env);
-  if (!cfg.petListingsKey || !cfg.supabaseUrl) return json({ error: 'Not configured' }, 503);
+  if (!cfg.supabaseUrl || !cfg.serviceKey) return json({ error: 'Not configured' }, 503);
   const auth = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-  if (!timingSafeEqual(auth, cfg.petListingsKey)) return json({ error: 'Unauthorized' }, 401);
+  // A site with a connection of its own may write as that store only; the
+  // Worker's own key is for the stores that have none.
+  const own = await petSites(cfg);
+  const caller = own.find((site) => timingSafeEqual(auth, site.cfg.petListingsKey));
+  if (!caller && !cfg.petListingsKey && !own.length) return json({ error: 'Not configured' }, 503);
+  if (!caller && !(cfg.petListingsKey && timingSafeEqual(auth, cfg.petListingsKey))) return json({ error: 'Unauthorized' }, 401);
 
   const b = await request.json().catch(() => null);
   const text = typeof b?.text === 'string' ? b.text.trim() : '';
   if (!text || text.length > MAX_TEXT) return json({ error: `text is 1 to ${MAX_TEXT} characters` }, 400);
 
   const flags = await db(cfg).select('tenant_features', 'flag=eq.pet_listings&enabled=eq.true&select=tenant_id&limit=20');
-  const ids = (flags ?? []).map((f) => f.tenant_id);
+  const ids = (flags ?? [])
+    .map((f) => f.tenant_id)
+    .filter((id) => (caller ? id === caller.tenantId : !own.some((site) => site.tenantId === id)));
   if (!ids.length) return json({ error: 'No pet store' }, 404);
   const stores = await db(cfg).select(
     'tenants',

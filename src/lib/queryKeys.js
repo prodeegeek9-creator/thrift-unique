@@ -13,6 +13,9 @@ export const keys = {
   listings: (t, filter = 'all') => ['tenant', t, 'listings', filter],
   listing: (t, id) => ['tenant', t, 'listing', id],
   listingCounts: (t) => ['tenant', t, 'listings', 'counts'],
+  lowStock: (t) => ['tenant', t, 'listings', 'low'],
+  stockHistory: (t, id) => ['tenant', t, 'listing', id, 'stock'],
+  stockSettings: (t) => ['tenant', t, 'stock-settings'],
   channelPosts: (t, ids) => ['tenant', t, 'channel-posts', ids],
 
   submissions: (t, status = 'pending') => ['tenant', t, 'submissions', status],
@@ -42,6 +45,9 @@ export const keys = {
 
   staff: (t) => ['tenant', t, 'staff'],
   photoSettings: (t) => ['tenant', t, 'photo-settings'],
+  websites: (t) => ['tenant', t, 'websites'],
+  websiteListings: (t, id) => ['tenant', t, 'websites', id, 'listings'],
+  websiteOptions: (t, id, type) => ['tenant', t, 'website-options', id, type],
   channels: (t) => ['tenant', t, 'channels'],
   overview: (t) => ['tenant', t, 'overview'],
 };

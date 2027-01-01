@@ -54,9 +54,8 @@ const COPY = {
     body: 'Listings posted straight to your TikTok business account alongside everything else.',
   },
   catalog_sync: {
-    soon: true,
-    title: 'Sync an existing catalogue',
-    body: 'Already running a WooCommerce store? Keep both in step instead of listing everything twice.',
+    title: 'List once, and your own website has it too',
+    body: 'Connect the WooCommerce shop or WordPress site you already have. What you list on WhatsApp goes onto it, a new price follows within minutes, and what sells on your WooCommerce shop comes off here.',
   },
   ai_match: {
     soon: true,

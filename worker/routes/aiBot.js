@@ -3,13 +3,14 @@ import { db } from '../lib/supabase.js';
 import { AiError, askJson, transcribe } from '../lib/ai.js';
 import { fetchMedia, MediaError, storeBytes, storeVideo, MAX_VIDEO } from '../lib/media.js';
 import { messageMedia } from '../lib/waha.js';
+import { applyChange, loadCatalog, readStock, stockAnswer } from './stockBot.js';
 import { saveListing } from '../lib/saveListing.js';
 import { consumeUsage, entitlements, refusalIn } from '../lib/limits.js';
 import { isPlatformSession } from '../lib/platformNumbers.js';
 import { MAX_IMAGES, staleness } from '../lib/bot.js';
 import {
   AI_STATES, MAX_VIDEOS, SAY, SCHEMA, SYSTEM, commandAnswer, commandTurn, draftsFrom, fieldsFor, missingIn, nextInQueue, plainAnswer, present,
-  promptFor, stockMessage, withHeard,
+  promptFor, withHeard,
 } from '../lib/aiListing.js';
 import { afterListed, guidedTurn, persist, say } from './waha.js';
 
@@ -32,7 +33,6 @@ const QUIET_IDLE_MS = 3_000;
 const QUIET_TEXT_MS = 1_500;
 const LEASE_SECONDS = 150;
 const MAX_PHOTOS = 12;
-const MAX_CATALOG = 200;
 const KEEP_DAYS = 7;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -146,6 +146,9 @@ class Turn {
     if (this.state === 'idle' && onlyText) {
       // The menu, links, passwords and sharing stay as they are.
       if (typed.length <= 1 && (!typed.length || isMenuWord(typed[0]))) return this.guided();
+      // "Mark the black gown as sold" needs no AI.
+      const asked = typed.length === 1 ? await this.stock(typed[0]) : null;
+      if (asked) return this.finish(asked);
       if (typed.length === 1 && isStart(typed[0])) return this.finish({ state: 'idle', draft: {}, replies: [SAY.start] });
     }
 
@@ -179,6 +182,7 @@ class Turn {
       this.state = 'idle';
       this.draft = null;
     }
+    const everything = await this.everything();
     const catalog = await this.catalog();
 
     let result;
@@ -188,7 +192,7 @@ class Turn {
         purpose: 'listing_chat',
         name: 'shop_message',
         system: SYSTEM,
-        user: promptFor({ tenant, templates: this.templates, catalog, draft: this.draft, texts, photos: media.images.length, videos: media.videos.length }),
+        user: promptFor({ tenant, templates: this.templates, catalog: everything, draft: this.draft, texts, photos: media.images.length, videos: media.videos.length }),
         images: media.images,
         schema: SCHEMA,
         maxTokens: 3000,
@@ -201,10 +205,9 @@ class Turn {
 
     const hasMedia = media.images.length + media.videos.length > 0;
     if (!this.draft && !hasMedia) {
-      if (result.intent === 'change_item') return this.finish(commandTurn({ ...result.change, items: result.items }, catalog));
+      if (result.intent === 'change_item') return this.finish(commandTurn({ ...result.change, items: result.items }, everything));
       if (result.intent === 'stock_question') {
-        const total = catalog.length < MAX_CATALOG ? catalog.length : await this.countItems();
-        return this.finish({ state: 'idle', draft: {}, replies: [stockMessage(result.items, catalog, { total })] });
+        return this.finish({ state: 'idle', draft: {}, replies: [await stockAnswer(cfg, tenant.id, result.items, everything)] });
       }
       if (result.intent !== 'listing') return this.guided();
     }
@@ -247,8 +250,8 @@ class Turn {
   async plain(text) {
     const { cfg, templates } = this;
     if (this.state === 'ai_command') {
-      const catalog = await this.catalog();
-      const result = commandAnswer(this.draft, text, catalog);
+      // Or another change altogether, before this one was answered.
+      const result = commandAnswer(this.draft, text, await this.everything()) ?? (await this.stock(text));
       if (!result) return false;
       if (result.apply) await this.change(result.apply);
       else await this.finish(result);
@@ -318,19 +321,13 @@ class Turn {
   }
 
   // A confirmed change to something already listed.
-  async change({ product, patch, done }) {
-    const { cfg, tenant } = this;
+  async change(apply) {
     await this.settle({ state: 'idle', draft: {} });
-    try {
-      // Against the stock the seller was shown: one may have sold since.
-      await saveListing(cfg, tenant.id, patch, { id: product.id, source: 'whatsapp', expectQuantity: product.quantity_available });
-    } catch (err) {
-      const stale = refusalIn(err)?.hint === 'stock_changed';
-      if (!stale) console.error('listing change failed:', err?.message ?? err);
-      await this.send([stale ? `*${product.title}* has just changed: one may have sold. Tell me again what to do.` : "I couldn't make that change. Please try again in a moment."]);
-      return;
-    }
-    await this.send([done]);
+    await this.send([await applyChange(this.cfg, this.tenant.id, apply)]);
+  }
+
+  stock(text) {
+    return readStock(this.cfg, this.tenant.id, text, { catalog: this.items ?? null });
   }
 
   // ── what was sent ──────────────────────────────────────────────────────────
@@ -447,17 +444,14 @@ class Turn {
     return !limit || limit.allowance == null || limit.used < limit.allowance || limit.topup > 0;
   }
 
-  async catalog() {
-    this.items ??= await db(this.cfg).select(
-      'products',
-      `tenant_id=eq.${this.tenant.id}&status=eq.active&select=id,public_code,title,price,quantity_available,held_until&order=created_at.desc&limit=${MAX_CATALOG}`
-    );
+  // What is on sale, and what lately stopped being.
+  async everything() {
+    this.items ??= await loadCatalog(this.cfg, this.tenant.id);
     return this.items;
   }
 
-  async countItems() {
-    const rows = await db(this.cfg).select('products', `tenant_id=eq.${this.tenant.id}&status=eq.active&select=id&limit=1000`);
-    return rows.length;
+  async catalog() {
+    return (await this.everything()).filter((p) => p.status === 'active');
   }
 
   // Saved, and the messages marked as answered, before anything is sent.
@@ -489,7 +483,7 @@ function logged(what, err) {
 // The words the menu answers to (lib/bot.js), as whole messages: "store" is
 // the menu's, "store these shoes at 20k" isn't.
 const MENU = /^(hi|hello|hey|hiya|good (morning|afternoon|evening)|menu|help|start|cancel|stop|store|shop|my store|my shop|store link|my link|review|reviews|submissions|pending|items to review|dashboard|log ?in|sign ?in|password|(reset|forgot|new|set)( my)? password|share(\s+[a-z0-9]{4,10})?)\s*[.!?]*$/i;
-const PAY_LINK = /^(link|pay|paylink|payment link)(\s+[a-z0-9]{4,10}(\s+.+)?)?$/i;
+const PAY_LINK = /^(link|pay|paylink|payment link)(\s+[a-z0-9]{4,10}(-\d{1,3})?(\s+.+)?)?$/i;
 const SET_UP = /set ?up (my|a) store|open (my|a) store/i;
 const isMenuWord = (text) => MENU.test(text) || PAY_LINK.test(text) || SET_UP.test(text);
 // As the dashboard's "Add on WhatsApp" button types it (src/lib/whatsapp.js),

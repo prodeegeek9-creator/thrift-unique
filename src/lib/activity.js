@@ -28,9 +28,13 @@ const ACTIONS = {
   'listing.archived': 'Removed',
   'listing.live': 'Put back on sale',
   'listing.deleted': 'Deleted',
+  'listing.options': 'Changed the options of',
   'team.added': 'Added to the team:',
   'team.removed': 'Removed from the team:',
   'team.role': 'Changed the role of',
+  'website.connected': 'Connected the website',
+  'website.broken': 'Stopped being accepted by the website',
+  'website.disconnected': 'Disconnected the website',
   'store.updated': 'Changed the store details of',
   'store.plan': 'Changed the plan of',
 };
@@ -38,7 +42,7 @@ export const actionLabel = (action) => ACTIONS[action] ?? action;
 
 const FIELDS = {
   title: 'Name', description: 'Description', price: 'Price', condition: 'Condition', quantity_available: 'Stock', images: 'Photos',
-  allow_negotiation: 'Offers', attributes: 'Details', template_id: 'Kind of item', role: 'Role', name: 'Store name',
+  allow_negotiation: 'Offers', attributes: 'Details', variant_label: 'Options are by', template_id: 'Kind of item', role: 'Role', name: 'Store name',
   logo_url: 'Logo', brand_color: 'Colour', whatsapp_number: 'WhatsApp number', tier: 'Plan', commission_pct: 'Commission',
   status: 'Status',
 };

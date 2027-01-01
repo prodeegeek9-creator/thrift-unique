@@ -823,6 +823,68 @@ WAHA is not an official client, so a number can be banned.
   server or the AI to the console, the alert phone (from another number that
   works) and `ALERT_WEBHOOK_URL`, a Worker secret that gets `{ title, text }`.
 
+### Stock, options and low-stock alerts
+
+Migration 0059. `products.quantity_available` is what is left. A listing that
+comes in sizes or colours has a row for each in `product_variants`, and its
+quantity is their total. An option's number never changes and is never reused,
+so `GOWN22-2` in a chat always means the same one.
+
+Nothing writes a quantity directly. An edit goes through `save_listing()`, an
+order through `take_stock()` and a refund through `return_stock()` (both safe to
+repeat), and everything else through `adjust_stock()`. Triggers write a line in
+`inventory_movements` for every change, which the editor shows as "Stock
+history". A sale on a connected website should call `adjust_stock()` with reason
+`sale`, source `website` and its own `p_ref`, so that a repeat does nothing;
+`products.variants_changed_at` moves whenever an option does.
+
+Owners change stock in words on WhatsApp: "mark the iPhone 15 Pro as sold",
+"change the price of GOWN22 to 30k", "restock GOWN22-2 5", "how many gowns are
+left?". `worker/lib/stockWords.js` reads these without AI, for every store; what
+it can't read goes to the AI where the store has it. Either way nothing changes
+until they answer YES.
+
+Only sales raise an alert, and only for something there was more than one of.
+The database records it and queues a `stock.alert` job a minute later, so a
+cart of five is one message. The level is 2 unless Settings or the listing says
+otherwise.
+
+### A store's own website
+
+Migration 0062, and `/dashboard/websites` for stores with the `catalog_sync`
+feature. A store connects a WooCommerce shop, a WordPress site, or anything a
+developer can point a signed webhook at (`public/website-guide.txt`, which the
+dashboard links to).
+
+- **Going out.** A trigger on `products` marks a listing's `publications` row
+  however the listing changed. `worker/lib/siteSync.js` takes marked rows every
+  minute and straight after a dashboard save, and sends only what differs from
+  what the website was last sent.
+- **Coming back.** WooCommerce tells us a product changed; what it is now is
+  read from the shop. A sale there goes through `adjust_stock()`, in the same
+  transaction as the note that it was seen, so it is never taken off twice. If
+  both sides changed a price, ours stands. WordPress and custom sites only
+  receive.
+- **Adapters** are in `worker/lib/sites/`, one for each kind, with the same six
+  actions. `lib/sites/http.js` decides which addresses may be called at all.
+- **Keys** are encrypted before they are stored (`worker/lib/seal.js`), with
+  `CONNECTIONS_KEY` if it is set, else `TOKEN_SECRET`. Changing whichever is in
+  use means every website has to be connected again, so set `CONNECTIONS_KEY`
+  before the first store connects if `TOKEN_SECRET` is ever to be rotated.
+- **Bringing products in** (`site.import` job) makes three listings a minute,
+  because each one's photos are copied. WooCommerce products with variations
+  are counted and left out.
+
+Apply 0062 after 0059 and before deploying the Worker. WooCommerce 11.4 needs
+WordPress 7.1 or later, which matters when setting up a shop to test against.
+
+PuppyPlace's site is on the Worker's own `PET_LISTINGS_*` and `PET_SOCIAL_*`
+settings until an owner presses "Give it its own connection" on the store's page
+in the console. That copies them, after checking the site accepts them, into an
+encrypted `connections` row of kind `pet_site`; pets go to the site for approval
+exactly as before. Going back deletes the row (`worker/lib/petSite.js`). Keep
+the settings until the move has held: they are what it falls back to.
+
 ### Importing a file
 
 `/dashboard/listings/import` reads a CSV in the browser and matches its
@@ -1474,7 +1536,7 @@ From the spec, this README's earlier notes, and decisions made while building:
    OAuth routes answer `501`. Each needs a Meta App Review or TikTok audit,
    with weeks of lead time, before it can be built against anything real. Until
    then, sellers post by hand using the share kit above.
-2. **Business extras**: WooCommerce catalogue sync, AI image match ("is this in
+2. **Business extras**: AI image match ("is this in
    stock?"), a dedicated support bot, a structured dispute workflow.
 3. **Custom domain and subdomains**: point a domain at the Worker, then offer
    `store.domain` to higher plans.
@@ -1509,7 +1571,8 @@ Worker secrets (`npx wrangler versions secret put NAME`, then
 | Secret | What for |
 |---|---|
 | `SUPABASE_SERVICE_KEY` | everything the Worker writes |
-| `TOKEN_SECRET` | signed links: payment links, escrow confirmation |
+| `TOKEN_SECRET` | signed links: payment links, escrow confirmation. Also encrypts website keys when `CONNECTIONS_KEY` isn't set |
+| `CONNECTIONS_KEY` | optional: what website keys are encrypted with ("A store's own website") |
 | `PAYSTACK_SECRET_KEY` | checkout, transfers, and verifying Paystack's webhooks |
 | `WAHA_URL`, `WAHA_API_KEY`, `WAHA_SESSION`, `WAHA_WEBHOOK_SECRET` | WhatsApp (see `deploy/waha/`) |
 

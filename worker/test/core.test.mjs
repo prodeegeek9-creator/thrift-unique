@@ -241,7 +241,10 @@ test('marking sold empties the stock; a removed listing cannot be sold', async (
     assert.equal(sb.tables.products[0].quantity_available, 0);
     assert.equal((await state('archived')).status, 200);
     assert.equal((await state('sold')).status, 409);
-    assert.equal((await state('active')).status, 400);
+    // Nothing was left, so it comes back with one unless told otherwise.
+    assert.equal((await state('active')).status, 200);
+    assert.equal(sb.tables.products[0].quantity_available, 1);
+    assert.equal((await state('draft')).status, 400);
   } finally { restore(); }
 });
 

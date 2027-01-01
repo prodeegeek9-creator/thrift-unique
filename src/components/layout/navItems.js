@@ -25,6 +25,7 @@ export const MAIN_NAV = [
   { to: '/dashboard/disputes', icon: 'disputes', label: 'Disputes', flag: 'disputes' },
   { to: '/dashboard/analytics', icon: 'analytics', label: 'Analytics', flag: 'analytics' },
   { to: '/dashboard/team', icon: 'team', label: 'Team', flag: 'team' },
+  { to: '/dashboard/websites', icon: 'globe', label: 'Your website', flag: 'catalog_sync', managers: true },
   { to: '/dashboard/activity', icon: 'activity', label: 'Activity', managers: true },
 ];
 

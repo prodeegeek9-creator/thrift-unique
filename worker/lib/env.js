@@ -17,6 +17,9 @@ export function config(env) {
     supabaseUrl: url ? url.replace(/\/+$/, '') : null,
     serviceKey: env.SUPABASE_SERVICE_KEY || null,
     tokenSecret: env.TOKEN_SECRET || null,
+    // What the keys to stores' websites are encrypted with (lib/seal.js).
+    // Optional: without it, TOKEN_SECRET is used.
+    connectionsKey: env.CONNECTIONS_KEY || null,
     // Paystack signs webhooks with the secret key itself — there is no
     // separate webhook secret, whatever the dashboard's wording suggests.
     paystackKey: env.PAYSTACK_SECRET_KEY || null,

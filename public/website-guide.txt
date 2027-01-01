@@ -1,0 +1,105 @@
+CONNECTING YOUR OWN WEBSITE TO VENDWYZE
+A guide for developers
+
+
+Vendwyze sends your website a message each time one of the store's listings
+changes: a new item, a new price, one sold, one taken down. Your website needs
+one https address that accepts them. An n8n, Zapier or Make webhook works too.
+
+
+1. SETTING UP
+
+  - Build an address that takes a POST, for example https://myshop.com/vendwyze
+  - In the Vendwyze dashboard: Your website > Something else > type that address.
+  - Copy the secret it shows (it starts with vws_). It is shown once.
+  - Press "Test and connect". We send the "ping" message below. Answer with any
+    status from 200 to 299 and the website is connected.
+
+
+2. WHAT WE SEND
+
+  POST, Content-Type: application/json
+
+  X-Vendwyze-Timestamp   when it was sent, in seconds since 1970
+  X-Vendwyze-Signature   see part 3
+
+  {
+    "event": "listing.updated",
+    "changed": ["price"],
+    "listing": {
+      "code": "GOWN22",                       the listing's code, never changes
+      "id": "77",                             your own id for it, or null (part 4)
+      "title": "Red gown",
+      "description": "Silk, size 12",
+      "price": 15000,                         naira
+      "currency": "NGN",
+      "quantity": 3,
+      "available": true,                      false when sold out or taken down
+      "details": [{ "label": "Condition", "value": "Good" }],
+      "photos": ["https://..."],              the first is the main one
+      "url": "https://.../p/GOWN22"           its page on Vendwyze, where it can be bought
+    }
+  }
+
+  event is one of:
+
+  ping                   a test. There is no listing in it.
+  listing.published      a listing your website hasn't had before
+  listing.updated        something about it changed. "changed" says what: title,
+                         description, price, images, details, quantity, listed
+  listing.availability   only the quantity changed
+  listing.removed        take it off your website. "listing" has only code and id.
+
+  Each message but the last has the whole listing as it is now, so you can
+  simply write over what you have.
+
+
+3. CHECKING IT CAME FROM US
+
+  The signature is HMAC-SHA256, in lowercase hex, of the timestamp, a full
+  stop, and the body exactly as it arrived, with your secret as the key.
+
+  Node:
+
+    const { createHmac, timingSafeEqual } = require('crypto');
+    const expected = createHmac('sha256', SECRET)
+      .update(req.headers['x-vendwyze-timestamp'] + '.' + rawBody)
+      .digest('hex');
+    const given = String(req.headers['x-vendwyze-signature']);
+    const ok = given.length === expected.length
+      && timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+
+  PHP:
+
+    $body = file_get_contents('php://input');
+    $expected = hash_hmac('sha256',
+      $_SERVER['HTTP_X_VENDWYZE_TIMESTAMP'] . '.' . $body, $secret);
+    $ok = hash_equals($expected, $_SERVER['HTTP_X_VENDWYZE_SIGNATURE']);
+
+  Ignore anything where this doesn't match, or that was sent more than five
+  minutes ago.
+
+
+4. ANSWERING
+
+  Any status from 200 to 299, within 20 seconds, means you have it.
+
+  If you like, answer with JSON: { "id": "77", "url": "https://myshop.com/red-gown" }
+  We send your id back in later messages, and the store gets a link to its page.
+
+  403, 408, 425, 429, 500 and above, or no answer: we try again after 1 minute,
+  then 5 and 15 minutes, 1 hour, 4 hours and 12 hours, with the listing as it is
+  by then.
+  401: we stop, and ask the store to connect again.
+  Any other 4xx: we stop for that listing, and show the store the "message" in
+  your JSON answer if there is one.
+
+  The same message can come twice. Use "code" to find the listing, so that you
+  update it and don't add a second one. Don't redirect.
+
+
+5. WHAT IT DOESN'T DO
+
+  Sales and changes made on your website are not sent back to Vendwyze. The
+  store marks those itself. For an item with sizes or colours, quantity is the
+  total of them all.

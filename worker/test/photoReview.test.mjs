@@ -705,7 +705,7 @@ test('the minute cron files drafts and runs queued jobs, and none of the hourly 
     await Promise.all(waits);
     assert.equal(supabase.tables.submissions.length, 1);
     const rpcs = supabase.calls.filter((c) => c.table === 'rpc').map((c) => c.rpc);
-    assert.deepEqual([...new Set(rpcs)].filter((r) => !['plan_catalog', 'whatsapp_send_slot'].includes(r)).sort(), ['claim_jobs', 'expire_stale_listing_drafts', 'waiting_bot_chats']);
+    assert.deepEqual([...new Set(rpcs)].filter((r) => !['plan_catalog', 'whatsapp_send_slot'].includes(r)).sort(), ['claim_jobs', 'claim_publications', 'expire_stale_listing_drafts', 'waiting_bot_chats']);
     // The hourly jobs (escrow, payouts, billing) never touched their tables.
     assert.ok(!supabase.calls.some((c) => ['orders', 'payouts', 'plan_invoices'].includes(c.table)));
   } finally {

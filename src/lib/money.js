@@ -29,7 +29,8 @@ export function parseNaira(text, max = 100_000_000) {
   const raw = String(text ?? '')
     .toLowerCase()
     .replace(/[₦,\s]/g, '')
-    .replace(/^(ngn|naira)/, '');
+    .replace(/^(ngn|naira)/, '')
+    .replace(/(ngn|naira)$/, '');
   const m = /^(\d+(?:\.\d{1,2})?)(k|m)?$/.exec(raw);
   if (!m) return null;
   let n = Number(m[1]);

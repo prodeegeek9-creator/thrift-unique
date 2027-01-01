@@ -38,7 +38,7 @@ const FEATURE_NAMES = {
   analytics: 'sales analytics',
   team: 'staff accounts',
   publish_tiktok: 'TikTok posting',
-  catalog_sync: 'WooCommerce sync',
+  catalog_sync: 'keeping your own website up to date',
   ai_match: 'stock matching',
   priority_support: 'priority support',
 };
