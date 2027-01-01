@@ -14,15 +14,15 @@ import { callWorker } from './api.js';
 // the longest column on the table.
 const LIST_COLUMNS =
   'id, public_code, title, description, price, condition, images, status, ' +
-  'quantity_available, sold_at, created_at';
+  'quantity_available, sold_at, created_at, variant_label';
 
 // The editor needs the negotiation settings and the body copy as well.
 const DETAIL_COLUMNS =
   LIST_COLUMNS + ', description, category, allow_negotiation, min_discount_pct, updated_at, ' +
-  'template_id, attributes, videos';
+  'template_id, attributes, videos, low_stock_at, variants:product_variants(id, number, name, price, quantity)';
 
-// The filter chips are All / Active / Sold, so 'draft' and 'archived' are
-// reached by asking for them. A draft is one saved for later on WhatsApp, or a
+// The filter chips are All / Active / Sold, so 'draft' and 'archived' ("Off
+// sale") are reached by asking for them. A draft is one saved for later on WhatsApp, or a
 // row of an imported file with something missing; its chip shows when there
 // are any.
 const FILTERS = {
@@ -33,8 +33,9 @@ const FILTERS = {
   archived: ['archived'],
 };
 
-export async function fetchListings(tenantId, { filter = 'all', search = '' } = {}) {
-  if (!tenantId) return [];
+export async function fetchListings(tenantId, { filter = 'all', search = '', ids = null } = {}) {
+  // ids: only these (what is running low).
+  if (!tenantId || ids?.length === 0) return [];
 
   let q = supabase
     .from('products')
@@ -46,6 +47,7 @@ export async function fetchListings(tenantId, { filter = 'all', search = '' } = 
   // Title only. A seller searching their own stock is looking for "denim", not
   // for a word buried in a paragraph they wrote three months ago — and an
   // ilike across description would need an index this table does not have.
+  if (ids) q = q.in('id', ids);
   if (search.trim()) q = q.ilike('title', `%${search.trim()}%`);
 
   const { data, error } = await q;
@@ -56,13 +58,13 @@ export async function fetchListings(tenantId, { filter = 'all', search = '' } = 
 // The numbers on the filter chips: All (25), Active (18), Sold (7).
 //
 // head: true with count means Postgres returns the count and no rows at all,
-// which is four cheap queries instead of pulling the whole catalogue to
+// which is five cheap queries instead of pulling the whole catalogue to
 // length-check it in the browser.
 export async function fetchListingCounts(tenantId) {
-  if (!tenantId) return { all: 0, active: 0, sold: 0, draft: 0 };
+  if (!tenantId) return { all: 0, active: 0, sold: 0, draft: 0, archived: 0 };
 
   const counts = await Promise.all(
-    ['all', 'active', 'sold', 'draft'].map(async (key) => {
+    ['all', 'active', 'sold', 'draft', 'archived'].map(async (key) => {
       const { count, error } = await supabase
         .from('products')
         .select('id', { count: 'exact', head: true })

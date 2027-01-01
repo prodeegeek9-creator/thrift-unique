@@ -9,6 +9,7 @@ import { confirmToken } from '../routes/confirm.js';
 import { say } from '../routes/waha.js';
 import { reserveItem, releaseReservation, reservedMinutes } from './reservations.js';
 import { AMOUNT_MISMATCH, paidInFull, amountRefused } from './problems.js';
+import { itemName, optionsOf, priceOfOption } from './stock.js';
 
 // A WhatsApp cart becoming a payment, and a paid cart becoming orders.
 //
@@ -57,10 +58,20 @@ export async function createCartCheckout(cfg, tenant, { chat, phone, items, name
   for (const item of items ?? []) {
     const p = await db(cfg).one(
       'products',
-      `id=eq.${item.product_id}&tenant_id=eq.${tenant.id}&select=id,public_code,title,price,status`
+      `id=eq.${item.product_id}&tenant_id=eq.${tenant.id}&select=id,public_code,title,price,status,variant_label`
     );
-    if (p && p.status === 'active' && Number(p.price) > 0) candidates.push(p);
-    else dropped.push(item.title);
+    if (!p || p.status !== 'active') {
+      dropped.push(item.title);
+      continue;
+    }
+    // One of its options, or it has none. An option gone or sold out, and a
+    // listing given options since it was added, are both left out.
+    const options = p.variant_label || item.variant_id ? await optionsOf(cfg, p.id) : [];
+    const option = options.find((o) => o.id === item.variant_id) ?? null;
+    const price = priceOfOption(p, option);
+    if (price > 0 && (options.length || item.variant_id ? option?.quantity > 0 : true)) {
+      candidates.push({ ...p, title: itemName(p.title, { variant_name: option?.name }), price, option });
+    } else dropped.push(item.title);
   }
   if (!candidates.length) return { error: 'Sorry, everything in your cart has sold. Send *BUY* and a code to start again.', dropped };
 
@@ -115,6 +126,7 @@ export async function createCartCheckout(cfg, tenant, { chat, phone, items, name
           tenant_id: tenant.id,
           order_code: `VW-${random(6, CODE_ALPHABET)}`,
           product_id: p.id,
+          ...(p.option ? { variant_id: p.option.id, variant_name: p.option.name } : {}),
           buyer_id: buyer.id,
           quantity: 1,
           amount: Number(p.price),
@@ -169,14 +181,15 @@ export async function cartLost(cfg, tenantId, ref) {
   if (!isCartRef(ref)) return [];
   const cart = await db(cfg).one('carts', `payment_ref=eq.${ref}&tenant_id=eq.${tenantId}&status=eq.open&select=id`);
   if (!cart) return [];
-  const orders = await db(cfg).select('orders', `cart_id=eq.${cart.id}&status=eq.awaiting_payment&select=product_id`);
+  const orders = await db(cfg).select('orders', `cart_id=eq.${cart.id}&status=eq.awaiting_payment&select=product_id,variant_id,variant_name`);
   const lost = [];
   for (const o of orders) {
     const p = await db(cfg).one(
       'products',
       `id=eq.${o.product_id}&tenant_id=eq.${tenantId}&select=title,status,held_by_ref,held_until`
     );
-    if (!p || p.status !== 'active' || (p.held_by_ref !== ref && reservedMinutes(p))) lost.push(p?.title ?? 'An item');
+    if (!p || p.status !== 'active' || (p.held_by_ref !== ref && reservedMinutes(p))) lost.push(itemName(p?.title ?? 'An item', o));
+    else if (o.variant_id && !((await optionsOf(cfg, o.product_id)).find((v) => v.id === o.variant_id)?.quantity > 0)) lost.push(itemName(p.title, o));
   }
   return lost;
 }
@@ -318,13 +331,13 @@ export async function cartView(cfg, ref) {
   const cart = await db(cfg).one('carts', `payment_ref=eq.${ref}&select=${COLUMNS.cart}`);
   if (!cart) return null;
   const [orders, tenant] = await Promise.all([
-    db(cfg).select('orders', `cart_id=eq.${cart.id}&select=order_code,amount,status,escrow_status,product_id&order=payment_ref.asc`),
+    db(cfg).select('orders', `cart_id=eq.${cart.id}&select=order_code,amount,status,escrow_status,product_id,variant_name&order=payment_ref.asc`),
     db(cfg).one('tenants', `id=eq.${cart.tenant_id}&select=name,slug,whatsapp_number`),
   ]);
   const items = [];
   for (const o of orders) {
     const p = await db(cfg).one('products', `id=eq.${o.product_id}&select=title,images,public_code`);
-    items.push({ order_code: o.order_code, amount: Number(o.amount), status: o.status, title: p?.title ?? null, images: p?.images ?? [] });
+    items.push({ order_code: o.order_code, amount: Number(o.amount), status: o.status, title: p ? itemName(p.title, o) : null, images: p?.images ?? [] });
   }
   return {
     cart: true,

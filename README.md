@@ -823,6 +823,32 @@ WAHA is not an official client, so a number can be banned.
   server or the AI to the console, the alert phone (from another number that
   works) and `ALERT_WEBHOOK_URL`, a Worker secret that gets `{ title, text }`.
 
+### Stock, options and low-stock alerts
+
+Migration 0059. `products.quantity_available` is what is left. A listing that
+comes in sizes or colours has a row for each in `product_variants`, and its
+quantity is their total. An option's number never changes and is never reused,
+so `GOWN22-2` in a chat always means the same one.
+
+Nothing writes a quantity directly. An edit goes through `save_listing()`, an
+order through `take_stock()` and a refund through `return_stock()` (both safe to
+repeat), and everything else through `adjust_stock()`. Triggers write a line in
+`inventory_movements` for every change, which the editor shows as "Stock
+history". A sale on a connected website should call `adjust_stock()` with reason
+`sale`, source `website` and its own `p_ref`, so that a repeat does nothing;
+`products.variants_changed_at` moves whenever an option does.
+
+Owners change stock in words on WhatsApp: "mark the iPhone 15 Pro as sold",
+"change the price of GOWN22 to 30k", "restock GOWN22-2 5", "how many gowns are
+left?". `worker/lib/stockWords.js` reads these without AI, for every store; what
+it can't read goes to the AI where the store has it. Either way nothing changes
+until they answer YES.
+
+Only sales raise an alert, and only for something there was more than one of.
+The database records it and queues a `stock.alert` job a minute later, so a
+cart of five is one message. The level is 2 unless Settings or the listing says
+otherwise.
+
 ### Importing a file
 
 `/dashboard/listings/import` reads a CSV in the browser and matches its

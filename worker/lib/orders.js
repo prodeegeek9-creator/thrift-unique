@@ -15,7 +15,7 @@ import { CONFIRM_WINDOW_DAYS } from './plans.js';
 export { CONFIRM_WINDOW_DAYS };
 
 const ORDER_FIELDS =
-  'id,tenant_id,order_code,product_id,buyer_id,amount,commission,status,' +
+  'id,tenant_id,order_code,product_id,variant_id,variant_name,buyer_id,amount,commission,status,' +
   'escrow_status,source_channel,payment_ref,paid_at,shipped_at,' +
   'confirm_deadline,confirmed_at,completed_at,created_at';
 

@@ -1,4 +1,5 @@
 import { supabase } from './supabase.js';
+import { withOption } from './inventory.js';
 
 // The buyers who have paid this store. Which plans have it is set in
 // the console, under Plans.
@@ -68,11 +69,11 @@ export async function fetchContactOrders(tenantId, buyerId) {
 
   const { data, error } = await supabase
     .from('orders')
-    .select('id, order_code, amount, status, created_at, product:products(title, images)')
+    .select('id, order_code, variant_name, amount, status, created_at, product:products(title, images)')
     .eq('tenant_id', tenantId)
     .eq('buyer_id', buyerId)
     .order('created_at', { ascending: false });
 
   if (error) throw error;
-  return data ?? [];
+  return (data ?? []).map(withOption);
 }

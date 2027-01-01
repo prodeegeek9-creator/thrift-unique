@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { fetchPublicProduct } from '../../lib/products.js';
+import { fetchPublicOptions } from '../../lib/inventory.js';
 import { formatNaira } from '../../lib/money.js';
 import BrandMark from '../../components/ui/BrandMark.jsx';
 import LogoLoader from '../../components/ui/LogoLoader.jsx';
@@ -9,6 +10,7 @@ import { firstImage, imageUrl, videoUrl } from '../../lib/images.js';
 import { showAttribute } from '../../../shared/templates.js';
 import { fetchPublicStore } from '../../lib/tenants.js';
 import { checkoutEnabled } from '../../lib/checkout.js';
+import VariantPicker from '../../components/VariantPicker.jsx';
 import CheckoutForm from '../../components/CheckoutForm.jsx';
 import PaymentInProgress from '../../components/PaymentInProgress.jsx';
 
@@ -44,6 +46,9 @@ export default function Product() {
   const [more, setMore] = useState([]);
   const [canPay, setCanPay] = useState(false);
   const [buying, setBuying] = useState(false);
+  // Sizes or colours, when it comes in them, and the number of the one picked.
+  const [options, setOptions] = useState([]);
+  const [picked, setPicked] = useState(null);
 
   useEffect(() => {
     checkoutEnabled().then(setCanPay);
@@ -74,8 +79,15 @@ export default function Product() {
     // last item's page was scrolled to.
     if (!reload) window.scrollTo(0, 0);
     (async () => {
-      const row = await fetchPublicProduct(code).catch(() => null);
+      const [row, sizes] = await Promise.all([
+        fetchPublicProduct(code).catch(() => null),
+        // Without them the Worker still refuses a payment that names none.
+        fetchPublicOptions(code).catch(() => []),
+      ]);
       if (!active) return;
+      setOptions(sizes);
+      const left = sizes.filter((o) => o.available);
+      setPicked((n) => (left.some((o) => o.number === n) ? n : left.length === 1 ? left[0].number : null));
       if (!row) {
         setState('missing');
         return;
@@ -101,11 +113,18 @@ export default function Product() {
     );
   }
 
+  const option = options.find((o) => o.number === picked) ?? null;
+  const price = option?.price ?? product.price;
+  const name = option ? `${product.title}, ${option.name}` : product.title;
+  // "From", while nothing is picked and they don't all cost the same.
+  const from = !option && new Set(options.map((o) => Number(o.price))).size > 1;
+  const choose = options.length > 0 && !option ? `Choose the ${(options[0].label ?? 'option').toLowerCase()} first` : null;
+
   const askLink = product.tenant_whatsapp
     ? `https://wa.me/${product.tenant_whatsapp}?text=${encodeURIComponent(
         canPay
-          ? `Hi! I have a question about ${product.title} (${product.public_code}).`
-          : `Hi! I want to buy ${product.title} (${product.public_code}) — ${formatNaira(product.price)}`
+          ? `Hi! I have a question about ${name} (${product.public_code}).`
+          : `Hi! I want to buy ${name} (${product.public_code}) — ${formatNaira(price)}`
       )}`
     : null;
 
@@ -114,7 +133,7 @@ export default function Product() {
   // with a cart (worker/lib/cart.js).
   const buyInChat =
     product.whatsapp_checkout && product.tenant_whatsapp
-      ? `https://wa.me/${product.tenant_whatsapp}?text=${encodeURIComponent(`BUY ${product.public_code}`)}`
+      ? `https://wa.me/${product.tenant_whatsapp}?text=${encodeURIComponent(`BUY ${product.public_code}${option ? `-${option.number}` : ''}`)}`
       : null;
 
   return (
@@ -144,7 +163,8 @@ export default function Product() {
       <div className="mt-4">
         <h1 className="font-display text-xl font-semibold text-ink">{product.title}</h1>
         <p className="mt-1 text-2xl font-semibold text-ink">
-          {formatNaira(product.price)}
+          {from ? <span className="text-base font-medium text-muted">From </span> : null}
+          {formatNaira(from ? Math.min(...options.map((o) => Number(o.price))) : price)}
         </p>
         {product.condition ? (
           <p className="mt-1 text-sm text-muted">{CONDITION[product.condition] ?? product.condition}</p>
@@ -158,6 +178,10 @@ export default function Product() {
           </p>
         ) : null}
 
+        {options.length ? (
+          <VariantPicker label={options[0].label} options={options} value={picked} onChange={setPicked} />
+        ) : null}
+
         {/* Buy now when online payment is set up; WhatsApp otherwise, and
             always as the way to ask something first. While somebody else is
             paying for it, neither: one buyer at a time. */}
@@ -169,15 +193,16 @@ export default function Product() {
             askLink={askLink}
           />
         ) : canPay && buying ? (
-          <CheckoutForm code={product.public_code} price={product.price} onCancel={() => setBuying(false)} />
+          <CheckoutForm code={product.public_code} variant={picked} price={price} onCancel={() => setBuying(false)} />
         ) : canPay ? (
           <>
             <button
               type="button"
+              disabled={Boolean(choose)}
               onClick={() => setBuying(true)}
-              className="mt-6 block w-full rounded-pill bg-green py-3 text-center text-sm font-semibold text-white"
+              className="mt-6 block w-full rounded-pill bg-green py-3 text-center text-sm font-semibold text-white disabled:opacity-60"
             >
-              Buy now
+              {choose ?? 'Buy now'}
             </button>
             {buyInChat ? (
               <a

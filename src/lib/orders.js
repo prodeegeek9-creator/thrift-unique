@@ -1,10 +1,11 @@
 import { supabase } from './supabase.js';
 import { callWorker } from './api.js';
+import { withOption } from './inventory.js';
 
 // Orders, and the escrow state machine that sits underneath them.
 
 const ORDER_COLUMNS =
-  'id, order_code, amount, commission, quantity, status, escrow_status, ' +
+  'id, order_code, variant_name, amount, commission, quantity, status, escrow_status, ' +
   'source_channel, payment_ref, paid_at, shipped_at, confirm_deadline, ' +
   'confirmed_at, completed_at, created_at';
 
@@ -41,7 +42,7 @@ export async function fetchOrders(tenantId, { filter = 'all', limit = 100 } = {}
 
   const { data, error } = await q;
   if (error) throw error;
-  return data ?? [];
+  return (data ?? []).map(withOption);
 }
 
 export async function fetchOrder(tenantId, id) {
@@ -55,7 +56,7 @@ export async function fetchOrder(tenantId, id) {
     .maybeSingle();
 
   if (error) throw error;
-  return data;
+  return withOption(data);
 }
 
 // The vertical timeline on the order detail screen.
@@ -141,7 +142,7 @@ export async function fetchRecentOrders(tenantId, limit = 5) {
   const { data, error } = await supabase
     .from('orders')
     .select(
-      'id, order_code, amount, status, created_at, ' +
+      'id, order_code, variant_name, amount, status, created_at, ' +
         'product:products(title, images), buyer:buyers(name, phone)'
     )
     .eq('tenant_id', tenantId)
@@ -149,7 +150,7 @@ export async function fetchRecentOrders(tenantId, limit = 5) {
     .limit(limit);
 
   if (error) throw error;
-  return data ?? [];
+  return (data ?? []).map(withOption);
 }
 
 // Marking an order shipped is the one write a seller makes on it. Everything
