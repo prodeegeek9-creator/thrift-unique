@@ -51,6 +51,9 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     ...structuredClone(seed),
   };
 
+  // products.quantity_available is not null default 1.
+  for (const p of tables.products) p.quantity_available ??= 1;
+
   // Unique constraints the schema actually declares, so a test can prove a
   // replay collides rather than silently inserting twice.
   const unique = {

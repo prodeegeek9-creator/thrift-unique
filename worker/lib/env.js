@@ -74,6 +74,7 @@ export function config(env) {
     // (wrangler.jsonc `vars`); it only posts a pet that is live on the site,
     // once. Unset means nothing is posted and the seller gets the pages only.
     petSocialUrl: env.PET_SOCIAL_URL ? env.PET_SOCIAL_URL.trim() : null,
+    petSocialKey: env.PET_SOCIAL_KEY ? env.PET_SOCIAL_KEY.trim() : null,
     // How long to wait between asking WAHA again for a photo it had not fetched yet.
     mediaRetryMs: env.MEDIA_RETRY_MS != null && env.MEDIA_RETRY_MS !== '' ? Number(env.MEDIA_RETRY_MS) : 1500,
 

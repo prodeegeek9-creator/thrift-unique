@@ -3106,7 +3106,8 @@ function makeFakePetSocial({ status = 200, answer = (slug) => ({ posted: true, s
     url: PET_SOCIAL,
     calls,
     async handler(url, init) {
-      calls.push({ url, method: init.method, body: JSON.parse(init.body) });
+      const auth = init.headers?.Authorization;
+      calls.push({ url, method: init.method, body: JSON.parse(init.body), ...(auth ? { auth } : {}) });
       if (status !== 200) return new Response('no', { status });
       return new Response(JSON.stringify(answer(calls.at(-1).body.slug)));
     },
@@ -3133,6 +3134,19 @@ test('an approved pet is posted to the store\'s Facebook and Instagram, and the 
     assert.doesNotMatch(live, /facebook\.com\/puppyplace_ng/);
     assert.match(live, /https:\/\/pets\.test\/pets\/caucasian-1[\s\S]*Facebook:[\s\S]*Please share it!/);
     assert.equal(waha.sent.length, 2);
+  } finally {
+    restore();
+  }
+});
+
+test('the call to post an approved pet carries the shared key when one is set', async () => {
+  const supabase = makeFakeSupabase(listingsSeed([['caucasian-1', SELLER_A]]));
+  const petSocial = makeFakePetSocial();
+  const petSite = makeFakePetSite({ states: { 'caucasian-1': 'live' }, socials: SITE_SOCIALS });
+  const restore = installFetch({ supabase, waha: makeFakeWaha(), tokens: TOKENS, petSite, petSocial });
+  try {
+    await notifyLivePets(wahaEnv({ PET_LISTINGS_URL: PET_SITE, PET_LISTINGS_KEY: 'pet-key', PET_SOCIAL_URL: PET_SOCIAL, PET_SOCIAL_KEY: 'social-key' }));
+    assert.equal(petSocial.calls[0].auth, 'Bearer social-key');
   } finally {
     restore();
   }

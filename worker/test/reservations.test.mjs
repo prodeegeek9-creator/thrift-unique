@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import worker from '../index.js';
 import { makeFakeSupabase, installFetch, env } from './fake-supabase.mjs';
 import { sign } from '../lib/sign.js';
-import { RESERVATION_MINUTES } from '../lib/reservations.js';
+import { RESERVATION_MINUTES, markSold } from '../lib/reservations.js';
+import { config } from '../lib/env.js';
 
 // One buyer at a time for each item (lib/reservations.js): once somebody presses
 // Pay, everyone else is told a payment is in progress until it goes through
@@ -257,5 +258,82 @@ test('a Paystack page that fails to open puts the item straight back', async () 
     const jacket = supabase.tables.products.find((p) => p.id === JACKET);
     assert.equal(jacket.held_by_ref, null);
     assert.equal(jacket.held_until, null);
+  } finally { restore(); }
+});
+
+// ── more than one in stock ───────────────────────────────────────────────────
+
+const jacketOf = (sb) => sb.tables.products.find((p) => p.id === JACKET);
+
+test('a listing with 5 in stock sells one and shows 4, still on sale for the next buyer', async () => {
+  const { supabase, restore } = setup({ amountKobo: 3_500_000 });
+  try {
+    jacketOf(supabase).quantity_available = 5;
+    const { body } = await pay({ code: 'JBU4PE', ...ADA });
+    await get(`/api/checkout/${body.reference}`);
+    await get(`/api/checkout/${body.reference}`);
+
+    const jacket = jacketOf(supabase);
+    assert.equal(jacket.quantity_available, 4, 'one payment takes one, however often it is reported');
+    assert.equal(jacket.status, 'active');
+    assert.equal(jacket.held_until, null);
+    assert.equal(supabase.tables.orders[0].stock_taken, true);
+    assert.equal((await pay({ code: 'JBU4PE', ...BOLA })).status, 200);
+  } finally { restore(); }
+});
+
+test('the last one in stock takes the listing off sale', async () => {
+  const { supabase, restore } = setup({ amountKobo: 3_500_000 });
+  try {
+    jacketOf(supabase).quantity_available = 2;
+    for (const who of [ADA, BOLA]) {
+      const { body } = await pay({ code: 'JBU4PE', ...who });
+      await get(`/api/checkout/${body.reference}`);
+    }
+    assert.equal(jacketOf(supabase).quantity_available, 0);
+    assert.equal(jacketOf(supabase).status, 'sold');
+    assert.ok(jacketOf(supabase).sold_at);
+    assert.match((await pay({ code: 'JBU4PE', ...ADA })).body.error, /has sold/);
+  } finally { restore(); }
+});
+
+test('payments landing at the same moment each take their own', async () => {
+  const { supabase, restore } = setup();
+  try {
+    jacketOf(supabase).quantity_available = 3;
+    const won = await Promise.all(
+      ['utp_a', 'utp_b', 'utp_c', 'utp_d'].map((ref) => markSold(config(E()), { productId: JACKET, tenantId: TENANT, ref }))
+    );
+    assert.equal(won.filter(Boolean).length, 3);
+    assert.equal(jacketOf(supabase).quantity_available, 0);
+    assert.equal(jacketOf(supabase).status, 'sold');
+  } finally { restore(); }
+});
+
+test('a late payment takes a spare one and leaves the next buyer’s hold alone', async () => {
+  const { supabase, restore } = setup();
+  try {
+    Object.assign(jacketOf(supabase), {
+      quantity_available: 2, held_by_ref: 'utp_bola', held_until: new Date(Date.now() + 600_000).toISOString(),
+    });
+    const take = (ref) => markSold(config(E()), { productId: JACKET, tenantId: TENANT, ref });
+    assert.equal(await take('utp_late'), true);
+    assert.equal(jacketOf(supabase).held_by_ref, 'utp_bola');
+    assert.equal(await take('utp_later'), false, 'the last one is Bola’s');
+    assert.equal(await take('utp_bola'), true);
+    assert.equal(jacketOf(supabase).status, 'sold');
+  } finally { restore(); }
+});
+
+test('when a lapsed buyer turns out to have paid, the next buyer gets another if there is one', async () => {
+  const { supabase, restore } = setup({ amountKobo: 3_500_000 });
+  try {
+    jacketOf(supabase).quantity_available = 2;
+    await pay({ code: 'JBU4PE', ...ADA });
+    lapse(supabase);
+    assert.equal((await pay({ code: 'JBU4PE', ...BOLA })).status, 200);
+    assert.equal(supabase.tables.orders[0].stock_taken, true);
+    assert.equal(jacketOf(supabase).quantity_available, 1);
+    assert.equal(jacketOf(supabase).held_by_ref, supabase.tables.orders[1].payment_ref);
   } finally { restore(); }
 });

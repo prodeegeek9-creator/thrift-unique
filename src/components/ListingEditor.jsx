@@ -35,6 +35,7 @@ const CONDITIONS = [
 const EMPTY = {
   title: '',
   price: '',
+  quantity: '1',
   condition: 'good',
   description: '',
   allowNegotiation: false,
@@ -65,6 +66,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
     setForm({
       title: existing.title ?? '',
       price: String(Number(existing.price)),
+      quantity: String(existing.quantity_available ?? 1),
       condition: existing.condition ?? 'good',
       description: existing.description ?? '',
       allowNegotiation: Boolean(existing.allow_negotiation),
@@ -96,15 +98,18 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
         description: form.description.trim() || null,
         images: form.images,
       };
+      const quantity = Number(form.quantity);
       if (listingId) {
         await updateListing(tenantId, listingId, {
           ...fields,
+          // Only when it was changed here: one may have sold while this was open.
+          ...(live && quantity !== existing.quantity_available ? { quantity_available: quantity } : {}),
           allow_negotiation: form.allowNegotiation,
         });
         return 'Listing updated';
       }
 
-      const created = await createListing(tenantId, { ...fields, allowNegotiation: form.allowNegotiation });
+      const created = await createListing(tenantId, { ...fields, quantity, allowNegotiation: form.allowNegotiation });
       if (!(alsoPost && canPost)) return 'Listing added';
       // The listing exists either way; a Status post that fails is reported,
       // not treated as the save failing.
@@ -164,6 +169,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
     setError(null);
     if (!form.title.trim()) return setError('Give the item a name.');
     if (parseNaira(form.price) == null) return setError('Enter a price, e.g. 35000 or 35k.');
+    if (hasStock && !/^[1-9]\d{0,3}$/.test(form.quantity.trim())) return setError('Enter how many you have, e.g. 1.');
     if (!form.images.length) return setError('Add at least one photo.');
     if (uploading) return setError('Wait for the photos to finish uploading.');
     save.mutate();
@@ -172,6 +178,8 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
   const busy = save.isPending || sold.isPending || remove.isPending || post.isPending;
   const price = parseNaira(form.price);
   const live = existing?.status === 'active';
+  // A sold or removed listing has no stock to set.
+  const hasStock = !listingId || live;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-4">
@@ -295,6 +303,18 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
               </Field>
             </div>
 
+            {hasStock ? (
+              <Field label="How many do you have?" hint="Goes down by one with each sale. The listing comes off sale at zero.">
+                <input
+                  inputMode="numeric"
+                  value={form.quantity}
+                  maxLength={4}
+                  onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
+                  className={INPUT}
+                />
+              </Field>
+            ) : null}
+
             <Field label="Description (optional)">
               <textarea
                 rows={3}
@@ -366,7 +386,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
                     onClick={() => sold.mutate()}
                     className="flex-1 rounded-pill border border-line py-2 text-sm font-medium text-ink hover:bg-surface-2 disabled:opacity-60"
                   >
-                    Mark as sold
+                    {existing.quantity_available > 1 ? 'Mark all as sold' : 'Mark as sold'}
                   </button>
                 ) : null}
                 <button

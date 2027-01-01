@@ -48,7 +48,10 @@ async function postToSocials(cfg, slug) {
   try {
     const res = await fetch(cfg.petSocialUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cfg.petSocialKey ? { Authorization: `Bearer ${cfg.petSocialKey}` } : {}),
+      },
       body: JSON.stringify({ slug }),
       signal: AbortSignal.timeout(SOCIAL_TIMEOUT_MS),
     });
