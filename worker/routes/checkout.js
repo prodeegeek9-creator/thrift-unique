@@ -360,14 +360,19 @@ export async function settle(cfg, order, { kobo, requestedKobo = null, channel, 
   });
   if (result.replayed) return result;
 
-  // Off sale, for this payment: the item is its if it holds it, or if nobody
-  // else is paying for it (lib/reservations.js). A cart's orders hold their items
+  // One out of stock for this payment, and off sale if that was the last. The
+  // last is its if it holds it, or if nobody else is paying for it
+  // (lib/reservations.js). A cart's orders hold their items
   // under the cart's reference.
   const won = await markSold(cfg, {
     productId: order.product_id,
     tenantId: tenant.id,
     ref: cartRefOf(order.payment_ref) ?? order.payment_ref,
   });
+  // Kept on the order so a refund knows whether there is one to put back.
+  await db(cfg)
+    .update('orders', `id=eq.${order.id}&tenant_id=eq.${tenant.id}`, { stock_taken: won }, { returning: false })
+    .catch((err) => console.error('checkout: could not record stock for', order.order_code, err?.message ?? err));
   if (!won) {
     const lost = await lateSale(cfg, result.order, tenant, { notify });
     return { ...result, doubleSale: true, title: lost.title, refundFailed: lost.failed };

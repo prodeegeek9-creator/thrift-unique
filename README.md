@@ -22,8 +22,7 @@ is why this note exists.
 ## Items brought to a store: the photo-review intake
 
 Two Python services that are **not in this repo** run on their own server
-(`92.5.43.201`, systemd units `vendwyze-photo-check` and
-`vendwyze-photo-review`, code in `/opt/vendwyze-photo-check`):
+(systemd units `vendwyze-photo-check` and `vendwyze-photo-review`, code in `/opt/vendwyze-photo-check`):
 
 - **photo-check** (Flask, `POST /check`): downloads a photo from WAHA, runs
   plain-code checks — size, light, blur, near-duplicates — stores it in the
@@ -378,7 +377,9 @@ in a message made to be forwarded. Before that message the pet is posted to the
 store's Facebook page and Instagram: `PET_SOCIAL_URL` (`wrangler.jsonc` vars)
 is n8n's "Puppyplace Social Posting — Approved Pets" webhook, sent
 `{ "slug": "…" }`, which reads the pet from the site, posts it once and answers
-with the posts' links. Those replace the Facebook and Instagram pages in the
+with the posts' links. When the `PET_SOCIAL_KEY` secret is set, the call
+carries it as `Authorization: Bearer …`; set it here before turning on Header
+Auth on the n8n webhook, or posts stop in between. Those replace the Facebook and Instagram pages in the
 message; the other pages (TikTok) come from the site's status answer
 (`socials`). If n8n fails or is slow (60 s), the seller gets the pages alone.
 The store can switch the posting off with the tick in Admin → Pets; the status
@@ -469,7 +470,9 @@ Worker, via `wrangler secret put`, where the browser cannot reach it.
 
 ## Deploying
 
-Cloudflare Workers Builds, from `main`. `wrangler.jsonc` carries the build
+Cloudflare Workers Builds, from `main`. Every pull request runs the
+tests and the build first (`.github/workflows/ci.yml`); nothing deploys from
+there. `wrangler.jsonc` carries the build
 command, because the old setup served the repo root and needed no build at all
 while this one serves `dist/`.
 
@@ -1272,6 +1275,12 @@ branch is described as being in its pull request until that merges.
    - The buyer who is paying can press Pay again with the same number and is
      sent back to the same Paystack page, not a second payment.
    - One payment at a time per phone number per store.
+   - A listing can have several in stock (`quantity_available`, set in the
+     listing editor). A payment takes one, and the listing comes off sale only
+     at zero; `orders.stock_taken` (migration 0055) says which orders took one,
+     so a refund that relists puts exactly that one back. The reservation is
+     still on the whole listing, so buyers of a listing with five pay one
+     after another, not side by side.
    - A WhatsApp cart reserves each of its items under the cart's reference.
      An item somebody else is paying for is left out of the link and the
      buyer is told, the same way a sold item already was. Cancelling or
@@ -1392,7 +1401,8 @@ From the spec, this README's earlier notes, and decisions made while building:
 4. **Live payments**: switch Paystack from test to live once the business
    account is verified (Transfers enabled, OTP off for API transfers), and
    once the list under "Before live money" is done.
-5. **AI cost: prices not set yet.** The photo-review
+5. **AI cost: prices not set yet on the photo-review service** (the Worker's
+   are in `wrangler.jsonc`). The photo-review
    service records every call in `ai_usage` (patched and restarted; the file
    before that patch is `photo_review_worker.py.bak2`), but without prices
    `cost_usd` stays empty — the tokens are kept, so it can be worked out

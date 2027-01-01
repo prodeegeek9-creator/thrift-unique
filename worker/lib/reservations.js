@@ -83,7 +83,7 @@ export async function reserveItem(cfg, { productId, tenantId, ref, buyerId = nul
     const outcome = await lastPayment(cfg, current.held_by_ref);
     // Paystack didn't answer. Refusing for a minute is better than guessing.
     if (outcome === 'unknown') return { held: heldView(current, 1, buyerId) };
-    if (outcome === 'paid') return { sold: true };
+    if (outcome === 'paid') return afterTheirPayment(cfg, { base, hold, productId, tenantId, buyerId, t });
   }
 
   // Taken over only if nobody else took it over first.
@@ -97,6 +97,19 @@ export async function reserveItem(cfg, { productId, tenantId, ref, buyerId = nul
   );
   if (!now2 || now2.status !== 'active') return { sold: true };
   return { held: heldView(now2, reservedMinutes(now2, t) ?? 1, buyerId) };
+}
+
+// The last buyer had paid after all, and that payment has just been settled.
+// With more than one in stock there may be another for this buyer; otherwise
+// it has sold.
+async function afterTheirPayment(cfg, { base, hold, productId, tenantId, buyerId, t }) {
+  if ((await db(cfg).update('products', `${base}&held_until=is.null`, hold)).length) return { ok: true };
+  const now = await db(cfg).one(
+    'products',
+    `id=eq.${productId}&tenant_id=eq.${tenantId}&select=status,held_by_ref,held_by_buyer,held_until`
+  );
+  const minutes = now?.status === 'active' ? reservedMinutes(now, t) : null;
+  return minutes ? { held: heldView(now, minutes, buyerId) } : { sold: true };
 }
 
 function heldView(product, minutes, buyerId) {
@@ -135,26 +148,64 @@ export async function releaseReservation(cfg, { tenantId, ref }) {
   await db(cfg).update(
     'products',
     `tenant_id=eq.${tenantId}&held_by_ref=eq.${ref}&status=eq.active`,
-    { held_by_ref: null, held_by_buyer: null, held_until: null },
+    NO_HOLD,
     { returning: false }
   );
 }
 
-// Off sale for a payment that has arrived: the item is this payment's if its
-// reservation is this payment's, or if nobody else is paying for it right now. False
-// when somebody else has it, which is a second payment for one item.
+const NO_HOLD = { held_by_ref: null, held_by_buyer: null, held_until: null };
+
+// Each retry means another payment changed the listing in between, so running
+// out takes this many landing on one item at the same moment.
+const TAKE_ATTEMPTS = 10;
+
+// One out of stock for a payment that has arrived. The listing comes off sale
+// only when that was the last one.
+//
+// The last one is this payment's if its reservation is this payment's, or if
+// nobody else is paying for it right now. With more in stock a payment always
+// gets one, and somebody else's reservation is left alone: there is still one
+// for them. False when there is none to give, which is a second payment for
+// one item.
+//
+// The stock and the reservation are written only if they are still what was
+// read, so two payments landing together can't both take the same one.
 export async function markSold(cfg, { productId, tenantId, ref, now = new Date() }) {
-  const patch = {
-    status: 'sold',
-    sold_at: iso(now),
-    quantity_available: 0,
-    held_by_ref: null,
-    held_by_buyer: null,
-    held_until: null,
-  };
-  const base = `id=eq.${productId}&tenant_id=eq.${tenantId}&status=eq.active`;
-  for (const hold of [`held_by_ref=eq.${ref}`, 'held_until=is.null', `held_until=lt.${iso(now)}`]) {
-    if ((await db(cfg).update('products', `${base}&${hold}`, patch)).length) return true;
+  const item = `id=eq.${productId}&tenant_id=eq.${tenantId}`;
+  for (let i = 0; i < TAKE_ATTEMPTS; i += 1) {
+    const p = await db(cfg).one('products', `${item}&select=status,quantity_available,held_by_ref,held_until`);
+    if (!p || p.status !== 'active') return false;
+
+    const left = Math.max(0, p.quantity_available - 1);
+    const theirs = p.held_by_ref !== ref && reservedMinutes(p, now) !== null;
+    if (theirs && left === 0) return false;
+
+    const patch = {
+      quantity_available: left,
+      ...(left === 0 ? { status: 'sold', sold_at: iso(now) } : {}),
+      ...(theirs ? {} : NO_HOLD),
+    };
+    const asRead =
+      `quantity_available=eq.${p.quantity_available}` +
+      `&held_by_ref=${p.held_by_ref ? `eq.${p.held_by_ref}` : 'is.null'}`;
+    if ((await db(cfg).update('products', `${item}&status=eq.active&${asRead}`, patch)).length) return true;
+  }
+  return false;
+}
+
+// One back in stock, for a refunded order that had taken one. A listing that
+// had sold out goes back on sale; one the store has removed is left alone.
+export async function putBack(cfg, { productId, tenantId }) {
+  const item = `id=eq.${productId}&tenant_id=eq.${tenantId}`;
+  for (let i = 0; i < TAKE_ATTEMPTS; i += 1) {
+    const p = await db(cfg).one('products', `${item}&select=status,quantity_available`);
+    if (!p || !['active', 'sold'].includes(p.status)) return false;
+    const patch = {
+      quantity_available: p.quantity_available + 1,
+      ...(p.status === 'sold' ? { status: 'active', sold_at: null } : {}),
+    };
+    const asRead = `status=eq.${p.status}&quantity_available=eq.${p.quantity_available}`;
+    if ((await db(cfg).update('products', `${item}&${asRead}`, patch)).length) return true;
   }
   return false;
 }

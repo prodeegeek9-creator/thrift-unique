@@ -4,6 +4,7 @@ import { paystack } from './transfers.js';
 import { fetchTransaction } from './paystack.js';
 import { formatNaira } from './bot.js';
 import { chatId } from './waha.js';
+import { putBack } from './reservations.js';
 import { say } from '../routes/waha.js';
 
 // Giving a buyer their money back, through Paystack's refund API.
@@ -69,7 +70,7 @@ export async function refundPreview(cfg, order) {
 
 // refundOrder(cfg, order, { reason, via, by, relist, tenant, notify })
 //   via     'store' | 'operator' | 'dispute' | 'auto' (in full, see above)
-//   relist  put the item back on sale (only if nobody else has bought it)
+//   relist  put the one it took back in stock, and the listing back on sale
 //   notify  false when the caller tells the buyer and the store itself
 //
 // Returns the refund row. Throws RefundError with a message fit to show.
@@ -270,8 +271,19 @@ async function feeSplit(cfg, order) {
   };
 }
 
+// Puts back the one this order took out of stock. An order that never took one
+// (a late second payment) puts nothing back.
+//
+// Orders from before migration 0055 don't say whether they did. For those, the
+// item goes back only if no other order has it.
 async function relistIfFree(cfg, order) {
   if (!order.product_id) return;
+  const row = await db(cfg).one('orders', `id=eq.${order.id}&tenant_id=eq.${order.tenant_id}&select=stock_taken`);
+  if (row?.stock_taken === false) return;
+  if (row?.stock_taken === true) {
+    await putBack(cfg, { productId: order.product_id, tenantId: order.tenant_id });
+    return;
+  }
   const others = await db(cfg).select(
     'orders',
     `product_id=eq.${order.product_id}&id=neq.${order.id}&status=in.(${[...REFUNDABLE, 'completed'].join(',')})&select=id&limit=1`

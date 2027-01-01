@@ -187,6 +187,7 @@ export default function Listings() {
                 </p>
                 <p className="mt-0.5 text-xs text-muted">
                   {CONDITION[item.condition] ?? item.condition}
+                  {item.status === 'active' && item.quantity_available > 1 ? ` · ${item.quantity_available} in stock` : ''}
                 </p>
 
                 <div className="mt-2 flex items-center justify-between gap-2">

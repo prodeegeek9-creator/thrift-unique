@@ -277,6 +277,37 @@ test('relist puts the item back on sale', async () => {
   }
 });
 
+test('relist puts back the one the order took, whoever else has bought one', async () => {
+  for (const [product, want] of [
+    [{ status: 'active', quantity_available: 4 }, { status: 'active', quantity_available: 5 }],
+    [{ status: 'sold', quantity_available: 0 }, { status: 'active', quantity_available: 1 }],
+    [{ status: 'archived', quantity_available: 4 }, { status: 'archived', quantity_available: 4 }],
+  ]) {
+    const { sb, restore } = setup({ orderExtra: { ...HELD, stock_taken: true } });
+    try {
+      Object.assign(sb.tables.products[0], product);
+      sb.tables.orders.push({ ...sb.tables.orders[0], id: 'another', payment_ref: 'utp_another', stock_taken: true });
+      await storeRefund({ relist: true });
+      const { status, quantity_available } = sb.tables.products[0];
+      assert.deepEqual({ status, quantity_available }, want);
+    } finally {
+      restore();
+    }
+  }
+});
+
+test('relist puts nothing back for an order that never took one', async () => {
+  const { sb, restore } = setup({ orderExtra: { ...HELD, stock_taken: false } });
+  try {
+    Object.assign(sb.tables.products[0], { status: 'sold', quantity_available: 0 });
+    await storeRefund({ relist: true });
+    assert.equal(sb.tables.products[0].status, 'sold');
+    assert.equal(sb.tables.products[0].quantity_available, 0);
+  } finally {
+    restore();
+  }
+});
+
 // ── when Paystack says no ────────────────────────────────────────────────────
 
 test("if Paystack's fee can't be read, the refund waits for a retry rather than guessing", async () => {
