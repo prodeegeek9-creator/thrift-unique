@@ -36,7 +36,7 @@ async function refund(request, env) {
 
   const order = await db(cfg).one(
     'orders',
-    `id=eq.${orderId}&tenant_id=eq.${tenantId}&select=id,tenant_id,order_code,product_id,buyer_id,amount,status,escrow_status,payment_ref,paid_at`
+    `id=eq.${orderId}&tenant_id=eq.${tenantId}&select=id,tenant_id,order_code,product_id,variant_id,variant_name,buyer_id,amount,status,escrow_status,payment_ref,paid_at`
   );
   if (!order) return json({ error: 'No such order' }, 404);
 

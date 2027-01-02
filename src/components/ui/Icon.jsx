@@ -8,6 +8,7 @@ const PATHS = {
   inbox: 'M4 13h4.5l1.5 3h4l1.5-3H20M5.5 5h13L20 13v6H4v-6l1.5-8Z',
   orders: 'M6 2h12l2 6H4l2-6Zm-2 6v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M9 12h6',
   payouts: 'M3 7h18v12H3V7Zm0 4h18M7 15h3',
+  store: 'M4 10v10h16V10M3 10l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0Zm7 10v-5h4v5',
   contacts: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM19 11h3m-1.5-1.5v3',
   disputes: 'M12 3 2 20h20L12 3Zm0 6v5m0 3v.5',
   analytics: 'M4 20V10m5 10V4m5 16v-7m5 7V8',

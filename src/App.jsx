@@ -3,13 +3,7 @@ import { Route, Routes } from 'react-router-dom';
 import RequireAuth from './components/RequireAuth.jsx';
 import RequireFeature from './components/RequireFeature.jsx';
 import RequireStaffRole from './components/RequireStaffRole.jsx';
-import SellerShell from './components/layout/SellerShell.jsx';
 
-import Login from './pages/Login.jsx';
-import Signup from './pages/Signup.jsx';
-import Welcome from './pages/Welcome.jsx';
-import Onboarding from './pages/Onboarding.jsx';
-import ConnectChannels from './pages/ConnectChannels.jsx';
 import NotFound from './pages/NotFound.jsx';
 import Product from './pages/public/Product.jsx';
 import Store from './pages/public/Store.jsx';
@@ -18,29 +12,45 @@ import PayLink from './pages/public/PayLink.jsx';
 import OrderStatus from './pages/public/OrderStatus.jsx';
 import PlanPay from './pages/public/PlanPay.jsx';
 import ConfirmReceipt from './pages/public/ConfirmReceipt.jsx';
-import About from './pages/legal/About.jsx';
-import Contact from './pages/legal/Contact.jsx';
-import Privacy from './pages/legal/Privacy.jsx';
-import Terms from './pages/legal/Terms.jsx';
-import Refunds from './pages/legal/Refunds.jsx';
 
-import Overview from './pages/seller/Overview.jsx';
+import LogoLoader from './components/ui/LogoLoader.jsx';
 import { useBotNumber } from './lib/whatsapp.js';
-import Listings from './pages/seller/Listings.jsx';
-import ImportListings from './pages/seller/ImportListings.jsx';
-import Submissions from './pages/seller/Submissions.jsx';
-import Orders from './pages/seller/Orders.jsx';
-import OrderDetail from './pages/seller/OrderDetail.jsx';
-import Payouts from './pages/seller/Payouts.jsx';
-import Contacts from './pages/seller/Contacts.jsx';
-import Disputes from './pages/seller/Disputes.jsx';
-import Team from './pages/seller/Team.jsx';
-import Channels from './pages/seller/Channels.jsx';
-import Billing from './pages/seller/Billing.jsx';
-import Settings from './pages/seller/Settings.jsx';
-import Help from './pages/seller/Help.jsx';
-import More from './pages/seller/More.jsx';
-import Activity from './pages/seller/Activity.jsx';
+import { hostedStore } from './lib/storefront.js';
+
+// The dashboard, in one piece of its own: somebody opening a store's link on a
+// slow phone never downloads it, and a seller who has it can move between its
+// screens without waiting for each. Add a screen to pages/seller/index.js.
+const dashboard = (name) => lazy(() => import('./pages/seller/index.js').then((m) => ({ default: m[name] })));
+const SellerShell = dashboard('SellerShell');
+const Overview = dashboard('Overview');
+const Listings = dashboard('Listings');
+const ImportListings = dashboard('ImportListings');
+const Submissions = dashboard('Submissions');
+const Orders = dashboard('Orders');
+const OrderDetail = dashboard('OrderDetail');
+const Payouts = dashboard('Payouts');
+const StorePage = dashboard('StorePage');
+const Contacts = dashboard('Contacts');
+const Disputes = dashboard('Disputes');
+const Team = dashboard('Team');
+const Channels = dashboard('Channels');
+const Billing = dashboard('Billing');
+const Settings = dashboard('Settings');
+const Help = dashboard('Help');
+const More = dashboard('More');
+const Activity = dashboard('Activity');
+
+// Signing in and up, and the platform's own documents: likewise.
+const Login = lazy(() => import('./pages/Login.jsx'));
+const Signup = lazy(() => import('./pages/Signup.jsx'));
+const Welcome = lazy(() => import('./pages/Welcome.jsx'));
+const Onboarding = lazy(() => import('./pages/Onboarding.jsx'));
+const ConnectChannels = lazy(() => import('./pages/ConnectChannels.jsx'));
+const About = lazy(() => import('./pages/legal/About.jsx'));
+const Contact = lazy(() => import('./pages/legal/Contact.jsx'));
+const Privacy = lazy(() => import('./pages/legal/Privacy.jsx'));
+const Terms = lazy(() => import('./pages/legal/Terms.jsx'));
+const Refunds = lazy(() => import('./pages/legal/Refunds.jsx'));
 
 // Lazy: it is the only screen that pulls in Recharts, and that library is
 // roughly half the bundle. It is also Business-tier, so RequireFeature renders
@@ -60,6 +70,7 @@ const AdminRoutes = lazy(() => import('./pages/admin/AdminRoutes.jsx'));
 export default function App() {
   useBotNumber();
   return (
+    <Suspense fallback={<LogoLoader fullScreen label="Loading" />}>
     <Routes>
       {/* The public documents: one item, one store's own page, and the
           receipt confirmation. No marketplace — each store's page shows that
@@ -99,6 +110,7 @@ export default function App() {
         <Route path="orders" element={<Orders />} />
         <Route path="orders/:orderId" element={<OrderDetail />} />
         <Route path="payouts" element={<Payouts />} />
+        <Route path="storefront" element={<StorePage />} />
 
         <Route
           path="contacts"
@@ -169,8 +181,10 @@ export default function App() {
         }
       />
 
-      <Route path="/" element={<Home />} />
+      {/* On a store's own domain, the front page is the store. */}
+      <Route path="/" element={hostedStore ? <Store /> : <Home />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
+    </Suspense>
   );
 }

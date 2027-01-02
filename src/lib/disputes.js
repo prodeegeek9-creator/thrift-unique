@@ -1,4 +1,5 @@
 import { supabase } from './supabase.js';
+import { withOption } from './inventory.js';
 
 // Disputes. Growth flags them and platform staff work them; Business gets the
 // structured workflow. Both write the same rows — what differs is who may move
@@ -6,7 +7,7 @@ import { supabase } from './supabase.js';
 
 const COLUMNS =
   'id, reason, status, opened_by, resolution, resolved_at, created_at, ' +
-  'order:orders(id, order_code, amount, status, product:products(title, images), buyer:buyers(name, phone))';
+  'order:orders(id, order_code, variant_name, amount, status, product:products(title, images), buyer:buyers(name, phone))';
 
 export async function fetchDisputes(tenantId) {
   if (!tenantId) return [];
@@ -21,7 +22,7 @@ export async function fetchDisputes(tenantId) {
     .order('created_at', { ascending: false });
 
   if (error) throw error;
-  return data ?? [];
+  return (data ?? []).map((d) => ({ ...d, order: withOption(d.order) }));
 }
 
 export async function fetchOpenDisputeCount(tenantId) {

@@ -9,6 +9,19 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 import App from './App.jsx';
 import './index.css';
 
+// A page opened before a deploy asks for pieces that are gone after it. Loading
+// it again gets the new ones; once a minute at most, so a real fault shows.
+window.addEventListener('vite:preloadError', (e) => {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem('vw-reloaded') ?? 0) < 60_000) return;
+    sessionStorage.setItem('vw-reloaded', String(Date.now()));
+  } catch {
+    return;
+  }
+  e.preventDefault();
+  window.location.reload();
+});
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

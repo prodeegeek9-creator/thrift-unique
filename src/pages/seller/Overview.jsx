@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import Icon from '../../components/ui/Icon.jsx';
 import StatTile from '../../components/ui/StatTile.jsx';
 import StatusPill from '../../components/ui/StatusPill.jsx';
+import SetupList from '../../components/SetupList.jsx';
 import OrderRows from '../../components/OrderRows.jsx';
 import EmptyState, { LoadingRows } from '../../components/ui/EmptyState.jsx';
 import { useAuth } from '../../lib/AuthContext.jsx';
@@ -56,6 +57,7 @@ export default function Overview() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="min-w-0 space-y-4 lg:col-span-2">
           <StoreCard tenant={tenant} />
+          <SetupList />
 
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             <StatTile

@@ -21,6 +21,7 @@ const TONES = {
   active: { label: 'Active', tone: 'green' },
   pending: { label: 'Pending review', tone: 'amber' },
   sold: { label: 'Sold', tone: 'neutral' },
+  archived: { label: 'Off sale', tone: 'neutral' },
   rejected: { label: 'Rejected', tone: 'red' },
 
   // Disputes

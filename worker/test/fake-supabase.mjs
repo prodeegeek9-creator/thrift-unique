@@ -64,6 +64,13 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     service_health: [],
     import_batches: [],
     import_rows: [],
+    storefronts: [],
+    delivery_options: [],
+    storefront_domains: [],
+    product_variants: [],
+    inventory_movements: [],
+    inventory_settings: [],
+    stock_alerts: [],
     ...structuredClone(seed),
   };
 
@@ -103,10 +110,13 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     submissions: 'draft_id',
     bot_inbox: 'external_id',
     service_health: 'key',
+    storefronts: 'tenant_id',
+    storefront_domains: 'tenant_id',
   };
 
   // Column defaults the real tables have, which the code reads back.
   const defaults = {
+    storefront_domains: () => ({ status: 'pending', cloudflare_id: null, problem: null, checked_at: null }),
     pet_waitlist: () => ({ status: 'pending', attempts: 0, error: null, sent_at: null }),
     consignor_account_changes: () => ({ id: crypto.randomUUID(), requested_at: new Date().toISOString(), status: 'pending', store_decision: 'pending' }),
     listing_drafts: () => ({ id: crypto.randomUUID(), status: 'awaiting_photos', flags: [], missing_shots: [], extracted: {}, updated_at: new Date().toISOString() }),
@@ -127,7 +137,72 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
     }
   }
 
+  // Migration 0059, as far as the Worker can tell: what is left and what it is
+  // marked as. The ledger, alerts and locking are the real functions' business.
+  const optionsIn = (id) => tables.product_variants.filter((v) => v.product_id === id);
+  function syncOptions(p) {
+    const own = optionsIn(p.id);
+    if (!own.length) return;
+    p.quantity_available = own.reduce((n, v) => n + v.quantity, 0);
+    if (own.every((v) => v.price != null)) p.price = Math.min(...own.map((v) => v.price));
+  }
+  function setStock(p, option, n) {
+    if (option) option.quantity = n;
+    else p.quantity_available = n;
+    if (option) syncOptions(p);
+    if (p.status === 'active' && !p.quantity_available) Object.assign(p, { status: 'sold', sold_at: new Date().toISOString() });
+    else if (p.status === 'sold' && p.quantity_available) Object.assign(p, { status: 'active', sold_at: null });
+  }
+  function saveOptions(p, { variants, variant_label: label }) {
+    if (!variants) return;
+    let next = p.last_variant_number ?? 0;
+    const kept = variants.map((v) => {
+      const had = v.id ? tables.product_variants.find((x) => x.id === v.id) : null;
+      const { id: _i, expect: _e, ...rest } = v;
+      return { id: crypto.randomUUID(), tenant_id: p.tenant_id, product_id: p.id, price: null, quantity: 0, number: had?.number ?? (next += 1), ...had, ...rest };
+    });
+    tables.product_variants = [...tables.product_variants.filter((v) => v.product_id !== p.id), ...kept];
+    Object.assign(p, { last_variant_number: next, variant_label: kept.length ? label ?? p.variant_label ?? 'Option' : null });
+  }
+
   const builtin = {
+    take_stock(a) {
+      const p = tables.products.find((x) => x.id === a.p_product && x.tenant_id === a.p_tenant);
+      const order = tables.orders.find((o) => o.id === a.p_order);
+      if (order?.stock_taken != null) return order.stock_taken;
+      const own = p ? optionsIn(p.id) : [];
+      const option = own.length ? own.find((v) => v.id === a.p_variant) ?? [...own].sort((x, y) => y.quantity - x.quantity)[0] : null;
+      const left = (option ? option.quantity : p?.quantity_available ?? 0) - 1;
+      const theirs = p?.held_by_ref && p.held_by_ref !== a.p_ref && new Date(p.held_until) > new Date();
+      const won = p?.status === 'active' && left >= 0 && !(theirs && left === 0);
+      if (won) {
+        setStock(p, option, left);
+        if (!theirs) Object.assign(p, { held_by_ref: null, held_by_buyer: null, held_until: null });
+      }
+      if (order) order.stock_taken = won;
+      return won;
+    },
+    return_stock(a) {
+      const order = tables.orders.find((o) => o.id === a.p_order && o.tenant_id === a.p_tenant);
+      const p = tables.products.find((x) => x.id === order?.product_id);
+      if (order?.stock_taken !== true || !['active', 'sold'].includes(p?.status)) return false;
+      const option = optionsIn(p.id).find((v) => v.id === order.variant_id) ?? null;
+      setStock(p, option, (option ?? { quantity: p.quantity_available }).quantity + 1);
+      order.stock_taken = false;
+      return true;
+    },
+    adjust_stock(a) {
+      const p = tables.products.find((x) => x.id === a.p_product && x.tenant_id === a.p_tenant);
+      if (!p) return failure(404, 'PT404', 'No such listing');
+      const own = optionsIn(p.id);
+      const option = own.find((v) => v.id === a.p_variant) ?? null;
+      if (own.length && !option) return failure(409, 'PT409', 'This listing comes in options. Say which one.', 'pick_option');
+      const had = option ? option.quantity : p.quantity_available;
+      if (a.p_expect != null && a.p_expect !== had) return failure(409, 'PT409', 'The stock has changed since.', 'stock_changed');
+      setStock(p, option, Math.max(0, a.p_set ?? had + a.p_delta));
+      tables.inventory_movements.push({ product_id: p.id, variant_id: option?.id ?? null, reason: a.p_reason, source: a.p_source, balance: option ? option.quantity : p.quantity_available });
+      return p;
+    },
     save_listing(a) {
       let row;
       if (a.p_id) {
@@ -136,14 +211,22 @@ export function makeFakeSupabase(seed = {}, { rpcs = {} } = {}) {
         if (a.p_expect_quantity != null && row.quantity_available !== a.p_expect_quantity) {
           return failure(409, 'PT409', 'The stock changed while you were editing.', 'stock_changed');
         }
-        Object.assign(row, a.p_fields);
+        const { variants, clear_prices: clear, removed_variants: _r, ...fields } = a.p_fields;
+        Object.assign(row, fields);
+        saveOptions(row, a.p_fields);
+        if (clear) for (const v of optionsIn(row.id)) v.price = null;
+        if (fields.status === 'sold') for (const v of optionsIn(row.id)) v.quantity = 0;
+        syncOptions(row);
       } else {
         row = {
           id: crypto.randomUUID(), public_code: `PC${nextId++}`, tenant_id: a.p_tenant, created_at: new Date().toISOString(),
           condition: 'good', images: [], quantity_available: 1, status: 'active', allow_negotiation: false, attributes: {},
           ...a.p_fields,
         };
+        delete row.variants;
         tables.products.push(row);
+        saveOptions(row, a.p_fields);
+        syncOptions(row);
       }
       for (const j of a.p_jobs ?? []) {
         tables.jobs.push({
@@ -402,6 +485,8 @@ export function installFetch({
   vision = null,
   // Automate Naija's Supabase (AUTOMATE_NAIJA_SUPABASE_URL): { url, handler(url, init) }.
   automateNaija = null,
+  // Anything else, e.g. Cloudflare's API: (url, init) => Response, or null to pass.
+  other = null,
 }) {
   const real = globalThis.fetch;
 
@@ -467,6 +552,9 @@ export function installFetch({
     }
 
     if (paystack && url.startsWith('https://api.paystack.co/')) return paystack(url, init);
+
+    const answer = other ? await other(url, init) : null;
+    if (answer) return answer;
 
     throw new Error(`test tried to reach the network: ${url}`);
   };

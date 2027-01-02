@@ -17,6 +17,7 @@ import { soldConsignorMessage } from '../lib/intake.js';
 import { accountFor } from '../lib/consignorBank.js';
 import { settleCart, cartView, isCartRef, cartRefOf } from '../lib/cartCheckout.js';
 import { reserveItem, releaseReservation, markSold, reservedMinutes } from '../lib/reservations.js';
+import { itemName, optionsOf, priceOfOption } from '../lib/stock.js';
 
 // Buying on the platform.
 //
@@ -64,7 +65,7 @@ async function readLink(env, token) {
   const claims = await verify(cfg.tokenSecret, token);
   if (!claims || claims.k !== 'pay') return json({ error: 'This payment link has expired or is not valid.' }, 410);
 
-  const found = await buyable(cfg, { id: claims.p });
+  const found = await buyable(cfg, { id: claims.p, variantId: claims.v ?? null });
   // Sold is an answer the link's page shows, not an error: "Paid".
   if (found.sold) return json({ error: 'This item has been paid for.', sold: true }, 409);
   if (found.error) return json({ error: found.error }, found.status);
@@ -93,15 +94,15 @@ async function start(request, env) {
   if (body.token) {
     claims = await verify(cfg.tokenSecret, String(body.token));
     if (!claims || claims.k !== 'pay') return json({ error: 'This payment link has expired or is not valid.' }, 410);
-    found = await buyable(cfg, { id: claims.p });
+    found = await buyable(cfg, { id: claims.p, variantId: claims.v ?? null });
     price = Number(claims.a);
     source = 'whatsapp';
   } else {
-    found = await buyable(cfg, { code: String(body.code ?? '') });
-    price = Number(found.product?.price);
+    found = await buyable(cfg, { code: String(body.code ?? ''), number: body.variant ?? null });
+    price = found.product ? priceOfOption(found.product, found.option) : null;
   }
   if (found.error) return json({ error: found.error }, found.status);
-  const { product, tenant } = found;
+  const { product, tenant, option } = found;
 
   const name = String(body.name ?? '').trim().replace(/\s+/g, ' ');
   const phone = normalizeNumber(body.phone);
@@ -140,7 +141,7 @@ async function start(request, env) {
   const hold = await reserveItem(cfg, { productId: product.id, tenantId: tenant.id, ref: reference, buyerId: buyer.id });
   if (hold.held?.mine) {
     const open = await byPaymentRef(cfg, hold.held.ref);
-    if (open?.status === 'awaiting_payment' && open.checkout_url) {
+    if (open?.status === 'awaiting_payment' && open.checkout_url && (open.variant_id ?? null) === (option?.id ?? null)) {
       return json({ ok: true, url: open.checkout_url, reference: open.payment_ref, order_code: open.order_code, resumed: true });
     }
   }
@@ -154,6 +155,7 @@ async function start(request, env) {
         tenant_id: tenant.id,
         order_code: `VW-${random(6)}`,
         product_id: product.id,
+        ...(option ? { variant_id: option.id, variant_name: option.name } : {}),
         buyer_id: buyer.id,
         quantity: 1,
         amount: price,
@@ -229,11 +231,14 @@ function holdRefused(hold) {
 const minutes = (n) => `${n} minute${n === 1 ? '' : 's'}`;
 
 // The item, if it can be bought right now: live, in a live store, not sold.
-async function buyable(cfg, { id, code }) {
+//
+// A listing with options needs one: by its number from a page, or by the id a
+// payment link was made for.
+async function buyable(cfg, { id, code, number = null, variantId = null }) {
   const filter = id ? `id=eq.${id}` : `public_code=eq.${encodeURIComponent(code.toUpperCase())}`;
   const product = await db(cfg).one(
     'products',
-    `${filter}&select=id,tenant_id,public_code,title,price,condition,images,status,held_until`
+    `${filter}&select=id,tenant_id,public_code,title,price,condition,images,status,held_until,variant_label`
   );
   if (!product) return { error: 'That item no longer exists.', status: 404 };
   if (product.status !== 'active') return { error: 'Sorry, this item has sold.', status: 409, sold: true };
@@ -245,14 +250,21 @@ async function buyable(cfg, { id, code }) {
   if (!tenant || tenant.status !== 'active' || tenant.billing_status === 'paused') {
     return { error: "This store isn't taking orders right now.", status: 409 };
   }
-  return { product, tenant };
+
+  const options = product.variant_label || variantId ? await optionsOf(cfg, product.id) : [];
+  if (!options.length && !variantId) return { product, tenant, option: null };
+  const option = options.find((o) => (variantId ? o.id === variantId : o.number === Number(number)));
+  if (!option && variantId) return { error: 'This option is no longer for sale. Ask the store for a new link.', status: 409 };
+  if (!option) return { error: `Choose the ${product.variant_label.toLowerCase()} you want first.`, status: 400 };
+  if (option.quantity < 1) return { error: `Sorry, ${option.name} has sold out.`, status: 409 };
+  return { product, tenant, option };
 }
 
-function publicView({ product, tenant }) {
+function publicView({ product, tenant, option }) {
   return {
     public_code: product.public_code,
-    title: product.title,
-    price: Number(product.price),
+    title: itemName(product.title, { variant_name: option?.name }),
+    price: priceOfOption(product, option),
     condition: product.condition,
     images: product.images ?? [],
     // Minutes left while somebody else is paying for it, else null.
@@ -291,7 +303,7 @@ async function orderStatus(request, env, reference) {
     status: order.status,
     escrow: order.escrow_status === 'held',
     amount: Number(order.amount),
-    product: product ?? null,
+    product: product ? { ...product, title: itemName(product.title, order) } : null,
     store: tenant ? { name: tenant.name, slug: tenant.slug, whatsapp: tenant.whatsapp_number } : null,
   });
 }
@@ -368,11 +380,9 @@ export async function settle(cfg, order, { kobo, requestedKobo = null, channel, 
     productId: order.product_id,
     tenantId: tenant.id,
     ref: cartRefOf(order.payment_ref) ?? order.payment_ref,
+    orderId: order.id,
+    variantId: order.variant_id ?? null,
   });
-  // Kept on the order so a refund knows whether there is one to put back.
-  await db(cfg)
-    .update('orders', `id=eq.${order.id}&tenant_id=eq.${tenant.id}`, { stock_taken: won }, { returning: false })
-    .catch((err) => console.error('checkout: could not record stock for', order.order_code, err?.message ?? err));
   if (!won) {
     const lost = await lateSale(cfg, result.order, tenant, { notify });
     return { ...result, doubleSale: true, title: lost.title, refundFailed: lost.failed };
@@ -416,7 +426,7 @@ async function lateSale(cfg, order, tenant, { notify = true } = {}) {
     db(cfg).one('products', `id=eq.${order.product_id}&select=title`),
     db(cfg).one('buyers', `id=eq.${order.buyer_id}&select=phone`),
   ]);
-  const title = product?.title ?? 'your item';
+  const title = itemName(product?.title ?? 'your item', order);
 
   if (notify) {
     const own = tenant.waha_session && tenant.waha_status === 'WORKING' ? { session: tenant.waha_session } : {};
@@ -438,7 +448,7 @@ async function afterPayment(cfg, order, tenant, { notify = true } = {}) {
     db(cfg).one('buyers', `id=eq.${order.buyer_id}&select=name,phone`),
     db(cfg).one('payout_accounts', `tenant_id=eq.${tenant.id}&select=bank_name,account_last4`),
   ]);
-  const title = product?.title ?? 'your item';
+  const title = itemName(product?.title ?? 'your item', order);
   const amount = formatNaira(order.amount);
   const escrow = order.escrow_status === 'held';
 

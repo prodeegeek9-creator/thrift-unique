@@ -17,7 +17,9 @@ import { json } from './lib/http.js';
 import { handlePaystackWebhook } from './routes/paystack.js';
 import { handleAdmin } from './routes/admin.js';
 import { getConfirmable, confirmReceipt } from './routes/confirm.js';
-import { renderHomePage, renderProductPage, renderStorePage } from './routes/storefront.js';
+import { handleStorefront, renderHomePage, renderProductPage, renderStorePage, serveStoreDomain } from './routes/storefront.js';
+import { handleStoreSettings } from './routes/storeSettings.js';
+import { domainSweep } from './lib/domains.js';
 import { releaseExpiredHolds, sendOwedPayouts, runBilling } from './routes/escrow.js';
 import { handlePayouts } from './routes/payouts.js';
 import { handleBilling } from './routes/billing.js';
@@ -50,6 +52,13 @@ export default {
     const path = url.pathname;
 
     try {
+      // A store's own web address shows that store and nothing else of ours.
+      const onDomain = await serveStoreDomain(request, env, async () => {
+        await readPlans(env);
+        return api(request, env, path, ctx);
+      });
+      if (onDomain) return onDomain;
+
       if (path.startsWith('/api/')) {
         await readPlans(env);
         return await api(request, env, path, ctx);
@@ -164,6 +173,12 @@ export default {
     }
 
     ctx.waitUntil(forgetOldInbox(env).catch((err) => console.error('old inbox:', err?.message ?? err)));
+    // Stores' own domains on their way (lib/domains.js).
+    ctx.waitUntil(
+      domainSweep(config(env))
+        .then((r) => r && console.log(`store domains: ${JSON.stringify(r)}`))
+        .catch((err) => console.error('store domains:', err?.message ?? err))
+    );
     ctx.waitUntil(forgetOldJobs(env).catch((err) => console.error('old jobs:', err?.message ?? err)));
     ctx.waitUntil(
       releaseExpiredHolds(env)
@@ -243,6 +258,16 @@ async function api(request, env, path, ctx) {
   // both end in a WhatsApp message from the store's own session.
   if (path.startsWith('/api/submissions')) {
     return handleSubmissions(request, env, path);
+  }
+
+  // A store's own page: what it shows, and counting visits to it.
+  if (path.startsWith('/api/storefront/')) {
+    return handleStorefront(request, env, path);
+  }
+
+  // The dashboard's Store page screen.
+  if (path.startsWith('/api/store-settings')) {
+    return handleStoreSettings(request, env, path);
   }
 
   // The monthly plan fee: the Billing page and the pay page.

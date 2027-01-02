@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { DISCLAIMER_VERSION } from '../lib/bot.js';
 import worker from '../index.js';
 import { sendPetInvites } from '../routes/petInvites.js';
 import { sendPetResends } from '../routes/petResends.js';
@@ -1969,6 +1970,66 @@ test('a web account’s code opens the store for that account, without asking fo
     assert.equal(code.used_phone, NEWCOMER);
     assert.ok(code.used_at);
   } finally { restore(); }
+});
+
+test('a store filled in on the web opens with the one message, on the terms agreed there', async () => {
+  const supabase = makeFakeSupabase(webSeed());
+  const waha = makeFakeWaha();
+  const restore = installFetch({ supabase, waha, tokens: { ...TOKENS, 'tok-web': WEB_USER } });
+  const call = async (path, body) => {
+    const res = await worker.fetch(
+      new Request(`https://vendwyze.test/api/signup${path}`, {
+        method: body ? 'POST' : 'GET',
+        headers: { Authorization: 'Bearer tok-web' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      }),
+      wahaEnv(),
+      {}
+    );
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const { form, details } = (await call('/me')).body;
+    assert.equal(details, null);
+    const plan = form.plans[0];
+    assert.match(plan.terms.join(' '), /8% commission/);
+
+    const good = {
+      business_name: "  Ada's   Shop ", store_type: 'brand', category: form.categories[0].value,
+      tier: plan.id, accept: true, terms_version: form.terms_version,
+    };
+    for (const wrong of [{ business_name: 'hi' }, { store_type: 'x' }, { category: 'x' }, { tier: 'gold' }, { accept: 'yes' }]) {
+      assert.equal((await call('/details', { ...good, ...wrong })).status, 400, JSON.stringify(wrong));
+    }
+    assert.equal((await call('/details', { ...good, terms_version: 'terms-v1' })).status, 409);
+    assert.equal((await call('/details', good)).status, 200);
+    const saved = (await call('/me')).body.details;
+    assert.equal(saved.business_name, "Ada's Shop");
+
+    await converse([incoming('Hi! My Vendwyze code is VW-7K3P9Q', { from: NEWCOMER_CHAT })], wahaEnv());
+    const store = supabase.tables.tenants.find((t) => t.whatsapp_number === NEWCOMER);
+    assert.equal(store.name, "Ada's Shop");
+    assert.equal(store.status, 'onboarding', 'still waits for approval');
+    assert.equal(store.disclaimer_accepted_at, saved.accepted_at);
+    assert.equal(waha.sent.length, 1);
+    assert.match(waha.sent[0].text, /is set up/);
+    assert.equal(supabase.tables.signups.find((s) => s.phone === NEWCOMER).state, 'pending');
+    assert.equal(supabase.tables.web_signup_codes[0].details, null, 'used once');
+  } finally { restore(); }
+});
+
+test('a yes to older terms, or a plan no longer sold, is asked again in the chat', async () => {
+  for (const change of [{ terms_version: 'terms-v1' }, { tier: 'gold' }, { accepted_at: '2020-01-01T00:00:00Z' }]) {
+    const details = { business_name: "Ada's Shop", store_type: 'brand', category: 'fashion', tier: 'starter', terms_version: DISCLAIMER_VERSION, accepted_at: new Date().toISOString(), ...change };
+    const supabase = makeFakeSupabase(webSeed({ details }));
+    const waha = makeFakeWaha();
+    const restore = installFetch({ supabase, waha, tokens: TOKENS });
+    try {
+      await converse([incoming('VW-7K3P9Q', { from: NEWCOMER_CHAT })], wahaEnv());
+      assert.match(waha.sent[0].text, /business name/);
+      assert.ok(!supabase.tables.tenants.some((t) => t.whatsapp_number === NEWCOMER));
+    } finally { restore(); }
+  }
 });
 
 test('a code sent part way through a sign-up links the account and asks the same question again', async () => {

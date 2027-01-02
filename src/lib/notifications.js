@@ -1,6 +1,7 @@
 import { supabase } from './supabase.js';
 import { hasFeature } from './features.js';
 import { formatNaira } from './money.js';
+import { fetchLowStock } from './inventory.js';
 
 // What the bell is for.
 //
@@ -21,7 +22,7 @@ import { formatNaira } from './money.js';
 export async function fetchNotifications(tenantId, tenant) {
   if (!tenantId) return [];
 
-  const [unshipped, disputes, payable, awaitingBuyer] = await Promise.all([
+  const [unshipped, disputes, payable, awaitingBuyer, low] = await Promise.all([
     // Paid for and not yet sent. The one thing on this list where the seller
     // is holding somebody else's money and owes them an item.
     count('orders', tenantId, (q) =>
@@ -37,6 +38,8 @@ export async function fetchNotifications(tenantId, tenant) {
     hasFeature(tenant, 'escrow')
       ? count('orders', tenantId, (q) => q.eq('escrow_status', 'held'))
       : 0,
+
+    fetchLowStock(tenantId).then((byProduct) => Object.keys(byProduct).length).catch(() => 0),
   ]);
 
   const items = [];
@@ -80,6 +83,17 @@ export async function fetchNotifications(tenantId, tenant) {
         ? 'Scan the code to start posting listings to your Status.'
         : 'Your listings are not reaching your Status. Link it again.',
       to: '/dashboard/channels',
+    });
+  }
+
+  if (low > 0) {
+    items.push({
+      id: 'low-stock',
+      tone: 'info',
+      icon: 'listings',
+      title: `${low} listing${low === 1 ? '' : 's'} running low`,
+      body: 'Add stock before they sell out.',
+      to: '/dashboard/listings?status=low',
     });
   }
 

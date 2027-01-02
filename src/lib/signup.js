@@ -47,3 +47,7 @@ export async function signUpWithEmail(email, password, profile = {}) {
 
 // The account's WhatsApp code, and how far its store has got.
 export const fetchSignupStatus = () => callWorker('/api/signup/me', { method: 'GET' });
+
+// The store they want, filled in here instead of question by question in the
+// chat. One message from the store's number then opens it.
+export const saveSignupDetails = (details) => callWorker('/api/signup/details', { body: details });

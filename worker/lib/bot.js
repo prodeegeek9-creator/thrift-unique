@@ -58,7 +58,7 @@ const NEGOTIABLE = /^(negotiable|negotiate|offers?|bargain)\b/i;
 
 // ── PARSING ──────────────────────────────────────────────────────────────────
 
-// "35000", "35,000", "₦35000", "35k", "NGN 35k", "1.5m".
+// "35000", "35,000", "₦35000", "35k", "NGN 35k", "1.5m", "850,000 naira".
 //
 // The k and m suffixes are not a nicety. Nigerian sellers write prices that
 // way constantly, and a bot that answers "I didn't understand that price" to
@@ -67,7 +67,10 @@ export function parsePrice(text) {
   const raw = String(text ?? '')
     .toLowerCase()
     .replace(/[₦,\s]/g, '')
-    .replace(/^(ngn|naira)/, '');
+    .replace(/^(ngn|naira)/, '')
+    .replace(/thousand/, 'k')
+    .replace(/million/, 'm')
+    .replace(/(ngn|naira)(only)?$/, '');
 
   const m = /^(\d+(?:\.\d{1,2})?)(k|m)?$/.exec(raw);
   if (!m) return null;
@@ -139,9 +142,9 @@ export const MAX_BUSINESS_NAME = 60;
 // a store always names the text its owner actually said YES to.
 export const DISCLAIMER_VERSION = 'terms-v3';
 
-const STORE_TYPES = [
-  { value: 'consignment', words: ['1', 'thrift', 'thrift store', 'consignment', 'middleman'] },
-  { value: 'brand', words: ['2', 'brand', 'brand store', 'my own', 'own'] },
+export const STORE_TYPES = [
+  { value: 'consignment', label: 'Thrift store', about: 'People bring you items and you sell them on their behalf', words: ['1', 'thrift', 'thrift store', 'consignment', 'middleman'] },
+  { value: 'brand', label: 'Brand store', about: 'You sell your own stock', words: ['2', 'brand', 'brand store', 'my own', 'own'] },
 ];
 
 export const CATEGORIES = [
@@ -156,7 +159,7 @@ export const CATEGORIES = [
 
 // A bare greeting in answer to "what is your business called?" is somebody
 // saying hello again, not a store called "Hi".
-const BARE_GREETING = /^(hi|hey|hello|help|menu|start|yo)[\s!.?]*$/i;
+export const BARE_GREETING = /^(hi|hey|hello|help|menu|start|yo)[\s!.?]*$/i;
 const AGREE = /^(y|yes|yeah|yep|i agree|agree|accept|i accept|ok|okay)\b/i;
 const DECLINE = /^(n|no|nope)\b/i;
 
@@ -253,7 +256,10 @@ const SIGNUP = {
 
 // The commission disclaimer, version DISCLAIMER_VERSION. A draft for the
 // operator to review; change DISCLAIMER_VERSION with the wording.
-export function termsMessage(tier) {
+//
+// One sentence per entry: the bot sends them as a message, and the sign-up
+// page shows them as a list (routes/signup.js), so both agree the same words.
+export function termsLines(tier) {
   const pct = commissionOf(tier);
   // Without buyer protection the store is paid at once.
   const paidAtOnce = !planIncludes(tier, 'escrow');
@@ -272,15 +278,21 @@ export function termsMessage(tier) {
       ? `A ${pct}% commission applies to every sale paid through Vendwyze until we agree a different rate with you.`
       : `Every sale paid through Vendwyze has a ${pct}% commission deducted before you're paid.`;
 
+  return [
+    rate,
+    payout,
+    refunds,
+    "If a buyer pays for an item that has already sold, Vendwyze refunds them in full and you're not charged.",
+    'Buyers always pay through Vendwyze. Taking payment directly from a buyer for an item listed here is not allowed, and can get the store suspended.',
+    `Your plan is free for ${TRIAL_DAYS} days after your store is approved, then ${formatNaira(planPrice(tier))} a month, paid in advance. If it isn't paid within ${GRACE_DAYS} days of the due date, your store is paused until it is.`,
+  ];
+}
+
+export function termsMessage(tier) {
   return (
     '*Before we set you up — our terms*\n\n' +
-    `• ${rate}\n` +
-    `• ${payout}\n` +
-    `• ${refunds}\n` +
-    "• If a buyer pays for an item that has already sold, Vendwyze refunds them in full and you're not charged.\n" +
-    '• Buyers always pay through Vendwyze. Taking payment directly from a buyer for an item listed here is not allowed, and can get the store suspended.\n' +
-    `• Your plan is free for ${TRIAL_DAYS} days after your store is approved, then ${formatNaira(planPrice(tier))} a month, paid in advance. If it isn't paid within ${GRACE_DAYS} days of the due date, your store is paused until it is.\n\n` +
-    'Reply *YES* to accept, or *CANCEL*.'
+    termsLines(tier).map((line) => `• ${line}\n`).join('') +
+    '\nReply *YES* to accept, or *CANCEL*.'
   );
 }
 
@@ -355,6 +367,9 @@ function questionFor(signup) {
 //            once the terms are accepted
 //   ctx.webEmail  the email of the web account whose code this message
 //            carried (WEB_CODE): stored, and the email question skipped
+//   ctx.webDetails  the store that account filled in on the web, terms
+//            accepted (routes/signup.js): nothing is left to ask, so the
+//            message opens it
 //
 // Only reached for a number with no store, so a 'pending' row here means the
 // store it was waiting on has gone — rejected and deleted — and the sign-up
@@ -367,6 +382,24 @@ export function signupStep(signup, message, ctx = {}) {
 
   if (live && CANCEL.test(text)) {
     return { state: null, patch: {}, replies: [SIGNUP.cancelled], action: null };
+  }
+
+  if (ctx.webEmail && ctx.webDetails) {
+    const d = ctx.webDetails;
+    return {
+      state: 'pending',
+      patch: { business_name: d.business_name, store_type: d.store_type, category: d.category, tier: d.tier, email: ctx.webEmail },
+      replies: [],
+      action: {
+        type: 'provision',
+        name: d.business_name,
+        email: ctx.webEmail,
+        storeType: d.store_type,
+        category: d.category,
+        tier: d.tier,
+        acceptedAt: d.accepted_at,
+      },
+    };
   }
 
   // A web account's code, part way through: the message is the code, not an
@@ -634,7 +667,7 @@ function idleStep(text, image, ctx = {}) {
   // since a bare "link" is the store page.
   const pay = MENU_PAYLINK.exec(text);
   if (pay) {
-    const { phone, rest } = linkArgs(pay[2] ?? '');
+    const { phone, rest } = linkArgs(pay[3] ?? '');
     if (!phone) {
       return done(
         "Add the buyer's WhatsApp number, so only they can pay it: e.g. *LINK JBU4PE 30k 08031234567*. Leave the price out to use the listed one."
@@ -648,7 +681,7 @@ function idleStep(text, image, ctx = {}) {
       state: 'idle',
       draft: {},
       replies: [],
-      action: { type: 'payment_link', code: pay[1].toUpperCase(), price, phone },
+      action: { type: 'payment_link', code: pay[1].toUpperCase(), option: pay[2] ? Number(pay[2]) : null, price, phone },
     };
   }
 
@@ -691,7 +724,7 @@ export function linkArgs(text) {
   return { phone: null, rest: words.join(' ') };
 }
 
-const MENU_PAYLINK = /^(?:link|pay|paylink|payment link)\s+([a-z0-9]{4,10})(?:\s+(.+))?$/i;
+const MENU_PAYLINK = /^(?:link|pay|paylink|payment link)\s+([a-z0-9]{4,10})(?:-(\d{1,3}))?(?:\s+(.+))?$/i;
 const MENU_REVIEW = /^(review|reviews|submissions|pending|items to review)\b/i;
 const MENU_DASHBOARD = /^(dashboard|login|log ?in|sign ?in)\b/i;
 const MENU_PASSWORD = /^(password|reset password|forgot password|forgot my password|new password|set password)\b/i;
@@ -713,6 +746,7 @@ export function menuMessage(ctx = {}) {
   }
   lines.push(
     "💳 *LINK code price number* for a payment link only that buyer can pay (e.g. LINK JBU4PE 30k 08031234567)",
+    '📦 *STOCK* for what you have, and just say what changed: "mark the black gown as sold", "change the price of JBU4PE to 30k"',
     '📣 *SHARE code* for a photo and caption to post on Instagram, TikTok or Facebook',
     '💻 *DASHBOARD* to manage listings, orders and payouts',
     '🔑 *PASSWORD* for a link to set a new dashboard password',

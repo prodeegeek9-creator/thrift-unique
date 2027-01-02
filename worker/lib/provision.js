@@ -40,8 +40,9 @@ async function freeSlug(cfg, name) {
 // number as the store's number.
 //
 // Reaching here means the terms were accepted: the sign-up conversation only
-// asks for provisioning after a YES to them.
-export async function provisionStore(cfg, { phone, name, storeType = null, category = null, tier }) {
+// asks for provisioning after a YES to them, or once they were accepted on the
+// web sign-up page (acceptedAt).
+export async function provisionStore(cfg, { phone, name, storeType = null, category = null, tier, acceptedAt = null }) {
   const plan = isOnSale(tier) ? tier : plansOnSale()[0].id;
   const slug = await freeSlug(cfg, name);
 
@@ -56,7 +57,7 @@ export async function provisionStore(cfg, { phone, name, storeType = null, categ
       store_type: storeType,
       category,
       commission_pct: commissionOf(plan),
-      disclaimer_accepted_at: new Date().toISOString(),
+      disclaimer_accepted_at: acceptedAt ?? new Date().toISOString(),
       disclaimer_version: DISCLAIMER_VERSION,
     });
   } catch (err) {

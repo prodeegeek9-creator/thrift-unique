@@ -7,7 +7,7 @@ import { formatNaira } from '../lib/money.js';
 // No account and no password: a buyer who found an item on somebody's Status
 // is one form away from paying for it. The phone number is how the store and
 // the receipt reach them, on WhatsApp.
-export default function CheckoutForm({ code, token, price, onCancel }) {
+export default function CheckoutForm({ code, token, variant = null, price, onCancel }) {
   const [form, setForm] = useState({ name: '', phone: '', address: '', note: '', email: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -18,7 +18,7 @@ export default function CheckoutForm({ code, token, price, onCancel }) {
     setError(null);
     setBusy(true);
     try {
-      const { url } = await startCheckout({ ...(token ? { token } : { code }), ...form });
+      const { url } = await startCheckout({ ...(token ? { token } : { code, variant }), ...form });
       window.location.assign(url);
     } catch (err) {
       setError(err.message);

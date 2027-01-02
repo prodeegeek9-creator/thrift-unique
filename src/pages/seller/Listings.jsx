@@ -11,6 +11,7 @@ import ShareSheet from '../../components/ShareSheet.jsx';
 import { useTenant } from '../../lib/TenantContext.jsx';
 import { useToast } from '../../lib/ToastContext.jsx';
 import { fetchListings, fetchListingCounts, fetchChannelPosts } from '../../lib/products.js';
+import { fetchLowStock } from '../../lib/inventory.js';
 import { listingDeepLink, botConfigured } from '../../lib/whatsapp.js';
 import { productUrl } from '../../lib/tenants.js';
 import { formatNaira } from '../../lib/money.js';
@@ -24,11 +25,19 @@ const CONDITION = {
   fair: 'Fair condition',
 };
 
+// "Only 2 left", or "Large: 1 left · Small: sold out".
+const lowLine = (rows) =>
+  rows
+    .slice(0, 3)
+    .map((r) => (r.variant_name ? `${r.variant_name}: ${r.quantity ? `${r.quantity} left` : 'sold out'}` : `Only ${r.quantity} left`))
+    .join(' · ');
+
 export default function Listings() {
   const { tenant } = useTenant();
   const tenantId = tenant?.id;
   const toast = useToast();
-  const [filter, setFilter] = useState(useSearchParams()[0].get('status') === 'draft' ? 'draft' : 'all');
+  const asked = useSearchParams()[0].get('status');
+  const [filter, setFilter] = useState(['draft', 'low', 'archived'].find((f) => f === asked) ?? 'all');
   const [search, setSearch] = useState('');
   // null: closed. 'new': adding. Otherwise the id being edited.
   const [editing, setEditing] = useState(null);
@@ -40,10 +49,18 @@ export default function Listings() {
     enabled: Boolean(tenantId),
   });
 
-  const { data: listings, isLoading } = useQuery({
-    queryKey: keys.listings(tenantId, `${filter}:${search}`),
-    queryFn: () => fetchListings(tenantId, { filter, search }),
+  // What is running low: { [id]: [{ variant_name, quantity }] }.
+  const { data: low, isFetched: lowKnown } = useQuery({
+    queryKey: keys.lowStock(tenantId),
+    queryFn: () => fetchLowStock(tenantId),
     enabled: Boolean(tenantId),
+  });
+  const lowIds = Object.keys(low ?? {});
+
+  const { data: listings, isPending: isLoading } = useQuery({
+    queryKey: keys.listings(tenantId, `${filter}:${search}${filter === 'low' ? `:${lowIds.join()}` : ''}`),
+    queryFn: () => fetchListings(tenantId, filter === 'low' ? { filter: 'active', search, ids: lowIds } : { filter, search }),
+    enabled: Boolean(tenantId) && (filter !== 'low' || lowKnown),
   });
 
   const ids = (listings ?? []).map((l) => l.id);
@@ -112,7 +129,9 @@ export default function Listings() {
             { id: 'all', label: 'All', n: counts?.all },
             { id: 'active', label: 'Active', n: counts?.active },
             { id: 'sold', label: 'Sold', n: counts?.sold },
-            // Only when there is something to finish.
+            // Only when there are any.
+            ...(lowIds.length || filter === 'low' ? [{ id: 'low', label: 'Running low', n: lowIds.length }] : []),
+            ...(counts?.archived || filter === 'archived' ? [{ id: 'archived', label: 'Off sale', n: counts?.archived }] : []),
             ...(counts?.draft || filter === 'draft' ? [{ id: 'draft', label: 'Drafts', n: counts?.draft }] : []),
           ].map((chip) => (
             <button
@@ -141,7 +160,7 @@ export default function Listings() {
       ) : !listings?.length ? (
         <EmptyState
           icon="listings"
-          title={search ? 'Nothing matches that' : filter === 'draft' ? 'No drafts' : 'No listings yet'}
+          title={search ? 'Nothing matches that' : { draft: 'No drafts', low: 'Nothing is running low', archived: 'Nothing is off sale' }[filter] ?? 'No listings yet'}
           body={
             search
               ? 'Try a different word, or clear the search.'
@@ -202,6 +221,7 @@ export default function Listings() {
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
+                {low?.[item.id] ? <p className="mt-0.5 text-xs font-medium text-amber">{lowLine(low[item.id])}</p> : null}
 
                 <div className="mt-2 flex items-center justify-between gap-2">
                   <StatusPill status={item.status} />

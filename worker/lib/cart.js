@@ -1,5 +1,6 @@
 import { formatNaira } from './bot.js';
 import { normalizeNumber } from './phone.js';
+import { findOption, howToPick, itemName, optionLines, priceOfOption } from './options.js';
 
 // Checkout inside WhatsApp, on a store's own number (Growth and Business).
 //
@@ -12,6 +13,9 @@ import { normalizeNumber } from './phone.js';
 //   or similar, adds it; "how much?" or "is it still available?" gets the
 //   price, whether it's still there and how to buy it; any other reply to a
 //   post ("does it come in blue?") is a question for the owner
+//
+// An item that comes in sizes or colours is asked which, unless the code says
+// (BUY ABC123-2, or BUY ABC123 large).
 //
 // then, with something in the cart: more BUY codes, REMOVE <code>, CART to
 // see it, CHECKOUT, a name, a delivery address, and PAY for one Paystack link
@@ -27,7 +31,9 @@ export const CART_STALE_HOURS = 24;
 export const STATES = ['cart', 'cart_name', 'cart_address', 'cart_confirm', 'cart_phone', 'cart_pay'];
 
 const BUY = /^\s*buy\s+([a-z0-9]{4,10})\b/i;
-const REMOVE = /^\s*remove\s+([a-z0-9]{4,10})\b/i;
+// What follows the code: "-2", "2", "large".
+const optionAsked = (text) => text.replace(BUY, '').trim();
+const REMOVE = /^\s*remove\s+([a-z0-9]{4,10})\b(?:\s*-?\s*(\d{1,3})\b)?/i;
 const CHECKOUT = /^\s*(checkout|check out|done|that'?s all|pay|proceed)\b/i;
 const SHOW = /^\s*(cart|my cart|basket|view cart)\s*$/i;
 // "buy" and nothing else: somebody who wants to buy and doesn't know the
@@ -99,11 +105,15 @@ export function cartStep(conversation, message, ctx = {}) {
 
   // BUY <code> works from anywhere: it is the one thing that always means this.
   // After a payment link it starts a new cart, and the unpaid link is dropped.
-  const adding = (code) => {
-    if (state === 'cart_pay') return { ...add({ items: [] }, ctx.products?.[code], code, store), action: { type: 'abandon' } };
-    return add(draft, ctx.products?.[code], code, store);
+  const adding = (code, asked = '') => {
+    if (state === 'cart_pay') return { ...add({ items: [] }, ctx.products?.[code], code, store, asked), action: { type: 'abandon' } };
+    return add(draft, ctx.products?.[code], code, store, asked);
   };
-  if (own && BUY.test(text)) return adding(own);
+  if (own && BUY.test(text)) return adding(own, optionAsked(text));
+
+  // The size or colour they were just asked for.
+  const waiting = live && state === 'cart' && draft.pick ? ctx.products?.[draft.pick] : null;
+  if (waiting && findOption(waiting.options ?? [], text)) return adding(draft.pick, text);
 
   // A reply to a Status post about an item. Wanting it adds it, the price or
   // availability the bot can answer, and anything else is for the owner. A
@@ -140,8 +150,12 @@ export function cartStep(conversation, message, ctx = {}) {
 
   const removing = REMOVE.exec(text);
   if (removing && state !== 'cart_pay') {
-    const code = removing[1].toUpperCase();
-    const items = draft.items.filter((i) => i.code !== code);
+    const base = removing[1].toUpperCase();
+    const code = removing[2] ? `${base}-${removing[2]}` : base;
+    // The code alone is enough when only one of its options is in there.
+    const same = draft.items.filter((i) => i.code === code || (!removing[2] && i.code.startsWith(`${base}-`)));
+    if (same.length > 1) return reply(state, draft, `Which one? Reply ${same.map((i) => `*REMOVE ${i.code}* for ${i.title}`).join(', or ')}.`);
+    const items = draft.items.filter((i) => !same.includes(i));
     if (items.length === draft.items.length) return reply(state, draft, `*${code}* isn't in your cart.\n\n${summary(draft, store)}`);
     if (!items.length) return { state: 'idle', draft: {}, replies: ['Removed. Your cart is empty now.'], action: null };
     return reply('cart', { ...draft, items }, `Removed.\n\n${summary({ ...draft, items }, store)}${nextHint('cart')}`);
@@ -150,6 +164,8 @@ export function cartStep(conversation, message, ctx = {}) {
   switch (state) {
     case 'cart':
       if (CHECKOUT.test(text)) {
+        if (!draft.items.length) return reply('cart', draft, 'Your cart is empty. Say which one you want first, or send *BUY* and another code.');
+        delete draft.pick;
         if (ctx.knownName && !draft.name) {
           return reply('cart_address', { ...draft, name: ctx.knownName }, askAddress(ctx.knownName));
         }
@@ -210,7 +226,7 @@ export function cartStep(conversation, message, ctx = {}) {
 
 // ── pieces ──────────────────────────────────────────────────────────────────
 
-function add(draft, product, code, store) {
+function add({ pick: _asked, ...draft }, product, code, store, asked = '') {
   if (!product) {
     return reply(draft.items.length ? 'cart' : 'idle', draft.items.length ? draft : {}, `I can't find an item with the code *${code}* at ${store}. The code is under each item and at the end of its link.`);
   }
@@ -220,15 +236,25 @@ function add(draft, product, code, store) {
   if (product.busy_minutes) {
     return reply(draft.items.length ? 'cart' : 'idle', draft.items.length ? draft : {}, busy(product, code));
   }
-  if (draft.items.some((i) => i.code === code)) {
-    return reply('cart', draft, `*${product.title}* is already in your cart.\n\n${summary(draft, store)}${nextHint('cart')}`);
+  const options = product.options ?? [];
+  const option = options.length ? findOption(options, asked, { loose: true }) : null;
+  if (options.length && !(option?.quantity > 0)) {
+    const sorry = option ? `Sorry, ${option.name} has sold out. ` : '';
+    return reply('cart', { ...draft, pick: code }, `${sorry}${whichOne(product, options)}`);
+  }
+  const title = itemName(product.title, { variant_name: option?.name });
+  const price = priceOfOption(product, option);
+  // BUY ABC123-2 is that option, in the cart as in the chat.
+  const own = option ? `${code}-${option.number}` : code;
+  if (draft.items.some((i) => i.code === own)) {
+    return reply('cart', draft, `*${title}* is already in your cart.\n\n${summary(draft, store)}${nextHint('cart')}`);
   }
   if (draft.items.length >= MAX_ITEMS) {
     return reply('cart', draft, `That's ${MAX_ITEMS} items, the most one order can hold. Reply *CHECKOUT* to pay for these first.`);
   }
-  const items = [...draft.items, { product_id: product.id, code, title: product.title, price: Number(product.price) }];
+  const items = [...draft.items, { product_id: product.id, code: own, title, price, ...(option ? { variant_id: option.id } : {}) }];
   const next = { ...draft, items };
-  return reply('cart', next, `🛒 Added *${product.title}*, ${formatNaira(product.price)}.\n\n${summary(next, store)}${nextHint('cart')}`);
+  return reply('cart', next, `🛒 Added *${title}*, ${formatNaira(price)}.\n\n${summary(next, store)}${nextHint('cart')}`);
 }
 
 export function summary(draft, store) {
@@ -249,9 +275,16 @@ function nextHint(state) {
   return '';
 }
 
+function whichOne(product, options) {
+  const left = options.filter((o) => o.quantity > 0);
+  return `*${product.title}* comes in:\n\n${optionLines(product, left)}\n\n${howToPick(product, left)} to add it to your cart.`;
+}
+
 function offer(product, code) {
   if (product.status !== 'active') return `Sorry, *${product.title}* has sold.`;
   if (product.busy_minutes) return busy(product, code);
+  const left = (product.options ?? []).filter((o) => o.quantity > 0);
+  if (left.length) return `*${product.title}* is available in:\n\n${optionLines(product, left)}\n\nReply *BUY ${code}* to order it.`;
   return `*${product.title}* is ${formatNaira(product.price)}, and it's still available. Reply *BUY ${code}* to order it.`;
 }
 
@@ -310,7 +343,7 @@ function reply(state, draft, text) {
 
 function pick(d = {}) {
   const out = {};
-  for (const k of ['name', 'address', 'phone', 'cart_ref', 'pay_url']) if (d[k] != null) out[k] = d[k];
+  for (const k of ['name', 'address', 'phone', 'cart_ref', 'pay_url', 'pick']) if (d[k] != null) out[k] = d[k];
   return out;
 }
 

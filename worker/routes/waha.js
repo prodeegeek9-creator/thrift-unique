@@ -31,7 +31,9 @@ import { refusalIn } from '../lib/limits.js';
 import { GiveUp } from '../lib/giveUp.js';
 import { isPlatformSession } from '../lib/platformNumbers.js';
 import { takeForAi } from './aiBot.js';
-import { accountForCode } from './signup.js';
+import { stockTurn } from './stockBot.js';
+import { itemName, optionsOf, priceOfOption } from '../lib/stock.js';
+import { accountForCode, clearDetails } from './signup.js';
 import { optinCodeIn, optinConfigured, confirmOptin } from '../lib/automateNaija.js';
 import { intakeStep, receivedMessage, newSubmissionMessage, INTAKE_STATES, SELL } from '../lib/intake.js';
 import { photoIntakeStep, photoStatusMessage, PHOTO_STATES } from '../lib/photoIntake.js';
@@ -343,6 +345,9 @@ export async function guidedTurn(cfg, tenant, event) {
       '&select=state,draft,updated_at'
   );
 
+  // "Mark the black gown as sold", "how many are left?"
+  if (await stockTurn(cfg, tenant, event.from, conversation, event)) return;
+
   // How many items wait for review, for the menu. Only between listings,
   // where the menu can appear.
   let pendingItems = null;
@@ -455,7 +460,7 @@ async function sendPasswordLink(cfg, tenant, chat) {
 
 // "LINK JBU4PE 30k 08031234567" from a store owner: a checkout link for one
 // of their items, at the agreed price or the listed one, for that buyer.
-async function sendPaymentLink(cfg, tenant, chat, { code, price, phone }) {
+async function sendPaymentLink(cfg, tenant, chat, { code, option: number, price, phone }) {
   if (!cfg.tokenSecret || !cfg.paystackKey) {
     await say(cfg, tenant, chat, "Online payment isn't set up yet, so I can't make payment links. We'll let you know when it is.");
     return;
@@ -466,7 +471,7 @@ async function sendPaymentLink(cfg, tenant, chat, { code, price, phone }) {
   }
   const product = await db(cfg).one(
     'products',
-    `tenant_id=eq.${tenant.id}&public_code=eq.${encodeURIComponent(code)}&select=id,title,price,status`
+    `tenant_id=eq.${tenant.id}&public_code=eq.${encodeURIComponent(code)}&select=id,title,price,status,variant_label`
   );
   if (!product) {
     await say(cfg, tenant, chat, `I can't find an item with the code *${code}* in your store. The code is under each listing, and at the end of its link.`);
@@ -476,9 +481,22 @@ async function sendPaymentLink(cfg, tenant, chat, { code, price, phone }) {
     await say(cfg, tenant, chat, `*${product.title}* isn't for sale any more (${product.status}).`);
     return;
   }
-  const amount = price ?? Number(product.price);
-  const url = await makePaymentLink(cfg, product, amount, { phone });
-  await say(cfg, tenant, chat, paymentLinkMessage({ title: product.title, price: amount, url, phone }));
+  const options = product.variant_label ? await optionsOf(cfg, product.id) : [];
+  const option = options.find((o) => o.number === number && o.quantity > 0) ?? null;
+  if (options.length && !option) {
+    const left = options.filter((o) => o.quantity > 0);
+    await say(
+      cfg,
+      tenant,
+      chat,
+      `*${product.title}* comes in options, so add the one they want to the code:\n\n` +
+        `${left.map((o) => `• *${code}-${o.number}* for ${o.name}`).join('\n')}\n\nFor example: *LINK ${code}-${left[0]?.number ?? 1} ${phone}*`
+    );
+    return;
+  }
+  const amount = price ?? priceOfOption(product, option);
+  const url = await makePaymentLink(cfg, product, amount, { phone, variant: option });
+  await say(cfg, tenant, chat, paymentLinkMessage({ title: itemName(product.title, { variant_name: option?.name }), price: amount, url, phone }));
 }
 
 // What the product actually becomes.
@@ -646,7 +664,7 @@ async function productForPost(cfg, tenant, messageId) {
     `tenant_id=eq.${tenant.id}&message_id=eq.${encodeURIComponent(messageId)}&select=product_id`
   );
   if (!post) return null;
-  return db(cfg).one('products', `id=eq.${post.product_id}&tenant_id=eq.${tenant.id}&select=id,public_code,title,price,status,held_by_ref,held_until`);
+  return db(cfg).one('products', `id=eq.${post.product_id}&tenant_id=eq.${tenant.id}&select=id,public_code,title,price,status,held_by_ref,held_until,variant_label`);
 }
 
 // One row per listing and channel (the table's unique key), updated in place
@@ -1014,13 +1032,15 @@ async function checkout(cfg, event, tenant, conversation) {
   const posted = await productForPost(cfg, tenant, event.quotedId);
   if (posted?.public_code) products[posted.public_code] = posted;
   const quoted = posted?.public_code ?? captioned;
-  for (const code of new Set([typed, quoted].filter(Boolean))) {
+  const asked = conversation?.draft?.pick ?? null;
+  for (const code of new Set([typed, quoted, asked].filter(Boolean))) {
     if (code in products) continue;
     products[code] = await db(cfg).one(
       'products',
-      `tenant_id=eq.${tenant.id}&public_code=eq.${encodeURIComponent(code)}&select=id,public_code,title,price,status,held_by_ref,held_until`
+      `tenant_id=eq.${tenant.id}&public_code=eq.${encodeURIComponent(code)}&select=id,public_code,title,price,status,held_by_ref,held_until,variant_label`
     );
   }
+  for (const p of Object.values(products)) if (p?.variant_label) p.options = await optionsOf(cfg, p.id);
   // Minutes somebody else is paying for each, if they are: not this chat's
   // own cart, whose link a new BUY replaces (lib/reservations.js).
   for (const p of Object.values(products)) {
@@ -2341,8 +2361,8 @@ async function signup(cfg, event, phone) {
   }
 
   // A web account's code (routes/signup.js): the store is for that account.
-  const webEmail = await accountForCode(cfg, webCodeIn(event.body), phone).catch(() => null);
-  const result = signupStep(current, event, { webEmail });
+  const account = await accountForCode(cfg, webCodeIn(event.body), phone).catch(() => null);
+  const result = signupStep(current, event, { webEmail: account?.email ?? null, webDetails: account?.details ?? null });
 
   if (result.state === null) {
     await db(cfg).del('signups', `phone=eq.${phone}`);
@@ -2364,8 +2384,10 @@ async function signup(cfg, event, phone) {
 
   if (result.action?.type === 'provision') {
     try {
-      const { name, storeType, category, tier } = result.action;
-      const tenant = await provisionStore(cfg, { phone, name, storeType, category, tier });
+      const { name, storeType, category, tier, acceptedAt } = result.action;
+      const tenant = await provisionStore(cfg, { phone, name, storeType, category, tier, acceptedAt });
+      // Used: if this store is turned down, the next one is filled in afresh.
+      if (account?.details) await clearDetails(cfg, account.userId).catch(() => {});
       await say(cfg, null, event.from, submittedMessage(tenant.name));
     } catch (err) {
       // Put the conversation back one step, so the seller's next YES is read
