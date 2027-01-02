@@ -29,7 +29,7 @@ export const COLUMNS = {
   ),
 
   order: cols(
-    'id', 'tenant_id', 'order_code', 'product_id', 'buyer_id', 'quantity', 'amount', 'commission', 'status', 'escrow_status',
+    'id', 'tenant_id', 'order_code', 'product_id', 'variant_id', 'variant_name', 'buyer_id', 'quantity', 'amount', 'commission', 'status', 'escrow_status',
     'source_channel', 'payment_ref', 'paid_at', 'shipped_at', 'confirm_deadline', 'confirmed_at', 'completed_at',
     'created_at', 'updated_at', 'delivery_address', 'buyer_note', 'cart_id', 'checkout_url'
   ),

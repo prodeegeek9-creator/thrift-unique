@@ -155,57 +155,21 @@ export async function releaseReservation(cfg, { tenantId, ref }) {
 
 const NO_HOLD = { held_by_ref: null, held_by_buyer: null, held_until: null };
 
-// Each retry means another payment changed the listing in between, so running
-// out takes this many landing on one item at the same moment.
-const TAKE_ATTEMPTS = 10;
-
-// One out of stock for a payment that has arrived. The listing comes off sale
-// only when that was the last one.
+// One out of stock for a payment that has arrived, and off sale if that was the
+// last: take_stock() in the database (migration 0059), which also writes
+// orders.stock_taken, so a refund knows whether there is one to put back.
 //
 // The last one is this payment's if its reservation is this payment's, or if
 // nobody else is paying for it right now. With more in stock a payment always
 // gets one, and somebody else's reservation is left alone: there is still one
 // for them. False when there is none to give, which is a second payment for
 // one item.
-//
-// The stock and the reservation are written only if they are still what was
-// read, so two payments landing together can't both take the same one.
-export async function markSold(cfg, { productId, tenantId, ref, now = new Date() }) {
-  const item = `id=eq.${productId}&tenant_id=eq.${tenantId}`;
-  for (let i = 0; i < TAKE_ATTEMPTS; i += 1) {
-    const p = await db(cfg).one('products', `${item}&select=status,quantity_available,held_by_ref,held_until`);
-    if (!p || p.status !== 'active') return false;
-
-    const left = Math.max(0, p.quantity_available - 1);
-    const theirs = p.held_by_ref !== ref && reservedMinutes(p, now) !== null;
-    if (theirs && left === 0) return false;
-
-    const patch = {
-      quantity_available: left,
-      ...(left === 0 ? { status: 'sold', sold_at: iso(now) } : {}),
-      ...(theirs ? {} : NO_HOLD),
-    };
-    const asRead =
-      `quantity_available=eq.${p.quantity_available}` +
-      `&held_by_ref=${p.held_by_ref ? `eq.${p.held_by_ref}` : 'is.null'}`;
-    if ((await db(cfg).update('products', `${item}&status=eq.active&${asRead}`, patch)).length) return true;
-  }
-  return false;
+export async function markSold(cfg, { productId, tenantId, ref, orderId = null, variantId = null }) {
+  return (await db(cfg).rpc('take_stock', { p_tenant: tenantId, p_product: productId, p_ref: ref, p_order: orderId, p_variant: variantId })) === true;
 }
 
 // One back in stock, for a refunded order that had taken one. A listing that
 // had sold out goes back on sale; one the store has removed is left alone.
-export async function putBack(cfg, { productId, tenantId }) {
-  const item = `id=eq.${productId}&tenant_id=eq.${tenantId}`;
-  for (let i = 0; i < TAKE_ATTEMPTS; i += 1) {
-    const p = await db(cfg).one('products', `${item}&select=status,quantity_available`);
-    if (!p || !['active', 'sold'].includes(p.status)) return false;
-    const patch = {
-      quantity_available: p.quantity_available + 1,
-      ...(p.status === 'sold' ? { status: 'active', sold_at: null } : {}),
-    };
-    const asRead = `status=eq.${p.status}&quantity_available=eq.${p.quantity_available}`;
-    if ((await db(cfg).update('products', `${item}&${asRead}`, patch)).length) return true;
-  }
-  return false;
+export async function putBack(cfg, { orderId, tenantId }) {
+  return (await db(cfg).rpc('return_stock', { p_tenant: tenantId, p_order: orderId })) === true;
 }

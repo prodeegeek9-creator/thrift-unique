@@ -16,12 +16,15 @@ import { normalizeNumber } from './phone.js';
 // How long a payment link stays payable.
 export const LINK_TTL_SECONDS = 3 * 24 * 3600;
 
-export async function makePaymentLink(cfg, product, price, { phone }) {
+//
+// For one option when the listing has them (`variant`): the price was agreed for
+// that one.
+export async function makePaymentLink(cfg, product, price, { phone, variant = null }) {
   const number = normalizeNumber(phone);
   if (!number) throw new Error('A payment link needs the buyer’s number');
   const token = await sign(
     cfg.tokenSecret,
-    { k: 'pay', p: product.id, a: price, b: await buyerKey(cfg, number), l: number.slice(-4) },
+    { k: 'pay', p: product.id, ...(variant ? { v: variant.id } : {}), a: price, b: await buyerKey(cfg, number), l: number.slice(-4) },
     LINK_TTL_SECONDS
   );
   return `${cfg.publicOrigin ?? ''}/pay/${token}`;

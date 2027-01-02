@@ -58,7 +58,7 @@ const NEGOTIABLE = /^(negotiable|negotiate|offers?|bargain)\b/i;
 
 // ── PARSING ──────────────────────────────────────────────────────────────────
 
-// "35000", "35,000", "₦35000", "35k", "NGN 35k", "1.5m".
+// "35000", "35,000", "₦35000", "35k", "NGN 35k", "1.5m", "850,000 naira".
 //
 // The k and m suffixes are not a nicety. Nigerian sellers write prices that
 // way constantly, and a bot that answers "I didn't understand that price" to
@@ -67,7 +67,10 @@ export function parsePrice(text) {
   const raw = String(text ?? '')
     .toLowerCase()
     .replace(/[₦,\s]/g, '')
-    .replace(/^(ngn|naira)/, '');
+    .replace(/^(ngn|naira)/, '')
+    .replace(/thousand/, 'k')
+    .replace(/million/, 'm')
+    .replace(/(ngn|naira)(only)?$/, '');
 
   const m = /^(\d+(?:\.\d{1,2})?)(k|m)?$/.exec(raw);
   if (!m) return null;
@@ -664,7 +667,7 @@ function idleStep(text, image, ctx = {}) {
   // since a bare "link" is the store page.
   const pay = MENU_PAYLINK.exec(text);
   if (pay) {
-    const { phone, rest } = linkArgs(pay[2] ?? '');
+    const { phone, rest } = linkArgs(pay[3] ?? '');
     if (!phone) {
       return done(
         "Add the buyer's WhatsApp number, so only they can pay it: e.g. *LINK JBU4PE 30k 08031234567*. Leave the price out to use the listed one."
@@ -678,7 +681,7 @@ function idleStep(text, image, ctx = {}) {
       state: 'idle',
       draft: {},
       replies: [],
-      action: { type: 'payment_link', code: pay[1].toUpperCase(), price, phone },
+      action: { type: 'payment_link', code: pay[1].toUpperCase(), option: pay[2] ? Number(pay[2]) : null, price, phone },
     };
   }
 
@@ -721,7 +724,7 @@ export function linkArgs(text) {
   return { phone: null, rest: words.join(' ') };
 }
 
-const MENU_PAYLINK = /^(?:link|pay|paylink|payment link)\s+([a-z0-9]{4,10})(?:\s+(.+))?$/i;
+const MENU_PAYLINK = /^(?:link|pay|paylink|payment link)\s+([a-z0-9]{4,10})(?:-(\d{1,3}))?(?:\s+(.+))?$/i;
 const MENU_REVIEW = /^(review|reviews|submissions|pending|items to review)\b/i;
 const MENU_DASHBOARD = /^(dashboard|login|log ?in|sign ?in)\b/i;
 const MENU_PASSWORD = /^(password|reset password|forgot password|forgot my password|new password|set password)\b/i;
@@ -743,6 +746,7 @@ export function menuMessage(ctx = {}) {
   }
   lines.push(
     "💳 *LINK code price number* for a payment link only that buyer can pay (e.g. LINK JBU4PE 30k 08031234567)",
+    '📦 *STOCK* for what you have, and just say what changed: "mark the black gown as sold", "change the price of JBU4PE to 30k"',
     '📣 *SHARE code* for a photo and caption to post on Instagram, TikTok or Facebook',
     '💻 *DASHBOARD* to manage listings, orders and payouts',
     '🔑 *PASSWORD* for a link to set a new dashboard password',

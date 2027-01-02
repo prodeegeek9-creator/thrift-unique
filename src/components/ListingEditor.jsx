@@ -19,6 +19,8 @@ import { formatNaira, parseNaira } from '../lib/money.js';
 import { keys, tenantScope } from '../lib/queryKeys.js';
 import { createPaymentLink } from '../lib/checkout.js';
 import { checkAttributes } from '../../shared/templates.js';
+import OptionsEditor, { newOption, optionsProblem, optionsToForm, optionsToSave } from './OptionsEditor.jsx';
+import { BackOnSale, StockHistory } from './StockPanel.jsx';
 import TemplateFields, { MediaPicker } from './TemplateFields.jsx';
 
 // Adding or editing a listing from the dashboard.
@@ -52,6 +54,9 @@ const EMPTY = {
   videos: [],
   templateId: null,
   attributes: {},
+  optionLabel: 'Size',
+  options: [],
+  lowStockAt: '',
 };
 
 // listingId null → a new listing.
@@ -90,6 +95,9 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
       videos: existing.videos ?? [],
       templateId: existing.template_id ?? null,
       attributes: existing.attributes ?? {},
+      optionLabel: existing.variant_label ?? 'Size',
+      options: optionsToForm(existing.variants),
+      lowStockAt: existing.low_stock_at == null ? '' : String(existing.low_stock_at),
     });
   }, [existing]);
 
@@ -138,7 +146,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
       const fields = {
         title: form.title,
         category: form.category,
-        price: parseNaira(form.price, MAX_PRICE),
+        price: parseNaira(form.price, MAX_PRICE) ?? lowestOption,
         condition: form.condition || null,
         description: form.description,
         images: form.images,
@@ -146,6 +154,14 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
         template_id: template?.id ?? null,
         attributes: form.attributes,
         allow_negotiation: form.allowNegotiation,
+        low_stock_at: form.lowStockAt.trim() === '' ? null : Number(form.lowStockAt),
+        ...(form.options.length || existing?.variants?.length
+          ? {
+              variant_label: form.optionLabel,
+              variants: optionsToSave(form.options),
+              removed_variants: (existing?.variants ?? []).filter((v) => !form.options.some((o) => o.id === v.id)).map((v) => v.id),
+            }
+          : {}),
       };
       const quantity = Number(form.quantity);
       if (listingId) {
@@ -154,7 +170,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
           ...fields,
           // Only when it was changed here, and from what: one may have sold
           // while this was open.
-          ...(hasStock && quantity !== existing.quantity_available
+          ...(hasStock && !form.options.length && (quantity !== existing.quantity_available || existing.variants?.length)
             ? { quantity, expect_quantity: existing.quantity_available }
             : {}),
           ...(draft && publishing.current ? { publish: true, post_status: alsoPost && canPost } : {}),
@@ -188,7 +204,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
 
   const remove = useMutation({
     mutationFn: () => archiveListing(tenantId, listingId),
-    onSuccess: () => done('Listing removed'),
+    onSuccess: () => done('Taken off sale'),
     onError: failed,
   });
 
@@ -215,8 +231,11 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
     e.preventDefault();
     setError(null);
     if (!form.title.trim()) return setError('Give the item a name.');
-    if (parseNaira(form.price, MAX_PRICE) == null) return setError('Enter a price, e.g. 35000 or 35k.');
-    if (hasStock && !/^[1-9]\d{0,3}$/.test(form.quantity.trim())) return setError('Enter how many you have, e.g. 1.');
+    if (price == null && (form.price.trim() || lowestOption == null)) return setError('Enter a price, e.g. 35000 or 35k.');
+    if (hasStock && !form.options.length && !/^[1-9]\d{0,3}$/.test(form.quantity.trim())) return setError('Enter how many you have, e.g. 1.');
+    const wrong = optionsProblem(form.options);
+    if (wrong) return setError(wrong);
+    if (form.lowStockAt.trim() && !/^\d{1,4}$/.test(form.lowStockAt.trim())) return setError('Enter the stock level to warn you at, e.g. 3.');
     if (!form.images.length) return setError('Add at least one photo.');
     if (usesCondition && !form.condition) return setError('Pick the condition.');
     if (uploading) return setError('Wait for the photos to finish uploading.');
@@ -227,6 +246,9 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
 
   const busy = save.isPending || sold.isPending || remove.isPending || post.isPending;
   const price = parseNaira(form.price, MAX_PRICE);
+  // With a price on every option, the listing needs none of its own.
+  const ownPrices = form.options.map((o) => parseNaira(o.price, MAX_PRICE));
+  const lowestOption = ownPrices.length && ownPrices.every((p) => p != null) ? Math.min(...ownPrices) : null;
   const usesCondition = !template || template.uses_condition;
   const live = existing?.status === 'active';
   const draft = existing?.status === 'draft';
@@ -262,6 +284,10 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
           <div className="mt-4 h-64 animate-pulse rounded-card bg-surface-2" />
         ) : (
           <>
+            {['sold', 'archived'].includes(existing?.status) ? (
+              <BackOnSale tenantId={tenantId} listing={existing} onDone={done} onError={failed} />
+            ) : null}
+
             {choices.length > 1 ? (
               <Field label="What are you selling?">
                 <select
@@ -377,7 +403,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
             </Field>
 
             <div className={usesCondition ? 'grid grid-cols-2 gap-3' : ''}>
-              <Field label="Price" hint={price != null ? formatNaira(price) : 'e.g. 35000 or 35k'}>
+              <Field label="Price" hint={price != null ? formatNaira(price) : lowestOption != null ? 'Each option has its own' : 'e.g. 35000 or 35k'}>
                 <input
                   inputMode="decimal"
                   value={form.price}
@@ -414,13 +440,43 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
               />
             ) : null}
 
-            {hasStock ? (
+            {form.options.length ? (
+              <OptionsEditor
+                label={form.optionLabel}
+                options={form.options}
+                onLabel={(optionLabel) => setForm((f) => ({ ...f, optionLabel }))}
+                onChange={(options) => setForm((f) => ({ ...f, options }))}
+              />
+            ) : hasStock ? (
               <Field label="How many do you have?" hint="Goes down by one with each sale. The listing comes off sale at zero.">
                 <input
                   inputMode="numeric"
                   value={form.quantity}
                   maxLength={4}
                   onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
+                  className={INPUT}
+                />
+              </Field>
+            ) : null}
+            {!form.options.length && hasStock ? (
+              <button
+                type="button"
+                // The stock there is goes to the first one.
+                onClick={() => setForm((f) => ({ ...f, options: [{ ...newOption(), quantity: f.quantity }, newOption()] }))}
+                className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-green"
+              >
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                It comes in sizes or colours
+              </button>
+            ) : null}
+
+            {form.options.length || Number(form.quantity) > 1 ? (
+              <Field label="Warn me when this many are left (optional)" hint="Leave it empty to use the number in Settings.">
+                <input
+                  inputMode="numeric"
+                  value={form.lowStockAt}
+                  maxLength={4}
+                  onChange={(e) => setForm((f) => ({ ...f, lowStockAt: e.target.value }))}
                   className={INPUT}
                 />
               </Field>
@@ -500,7 +556,7 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
             ) : null}
 
             {listingId && live && tenant?.status === 'active' ? (
-              <PaymentLink tenantId={tenantId} listingId={listingId} listedPrice={existing?.price} />
+              <PaymentLink tenantId={tenantId} listingId={listingId} listedPrice={existing?.price} options={optionsToForm(existing?.variants)} optionLabel={existing?.variant_label} />
             ) : null}
 
             {listingId && existing?.status !== 'archived' ? (
@@ -519,16 +575,18 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
                   type="button"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm('Remove this listing? It stops showing on your store page.')) {
+                    if (window.confirm('Take this off sale? It stops showing on your store page. You can put it back any time.')) {
                       remove.mutate();
                     }
                   }}
                   className="flex-1 rounded-pill border border-line py-2 text-sm font-medium text-red hover:bg-surface-2 disabled:opacity-60"
                 >
-                  Remove
+                  Take off sale
                 </button>
               </div>
             ) : null}
+
+            {listingId ? <StockHistory tenantId={tenantId} listingId={listingId} /> : null}
           </>
         )}
       </form>
@@ -539,15 +597,16 @@ export default function ListingEditor({ tenantId, listingId = null, onClose }) {
 // A link to send a buyer in chat, at a price agreed there, that only their
 // number can pay: a discount agreed with one buyer can't be forwarded to
 // another. The item comes off sale when it is paid; the link lasts three days.
-function PaymentLink({ tenantId, listingId, listedPrice }) {
+function PaymentLink({ tenantId, listingId, listedPrice, options, optionLabel }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState(listedPrice != null ? String(Number(listedPrice)) : '');
   const [phone, setPhone] = useState('');
+  const [variant, setVariant] = useState('');
   const [made, setMade] = useState(null);
 
   const create = useMutation({
-    mutationFn: () => createPaymentLink(tenantId, listingId, price, phone),
+    mutationFn: () => createPaymentLink(tenantId, listingId, { price, phone, variant: variant || null }),
     onSuccess: (result) => setMade(result),
     onError: (e) => toast(e.message, 'error'),
   });
@@ -603,6 +662,26 @@ function PaymentLink({ tenantId, listingId, listedPrice }) {
         </>
       ) : (
         <div className="mt-2 flex flex-wrap gap-2">
+          {options.length ? (
+            <select
+              value={variant}
+              aria-label={optionLabel}
+              onChange={(e) => {
+                const option = options.find((o) => o.id === e.target.value);
+                setVariant(e.target.value);
+                setPrice(option?.price || (listedPrice != null ? String(Number(listedPrice)) : ''));
+              }}
+              className={INPUT}
+            >
+              <option value="">Choose the {(optionLabel ?? 'option').toLowerCase()}…</option>
+              {options.map((o) => (
+                <option key={o.id} value={o.id} disabled={!o.had}>
+                  {o.name}
+                  {o.had ? '' : ' (sold out)'}
+                </option>
+              ))}
+            </select>
+          ) : null}
           <input
             inputMode="decimal"
             value={price}
@@ -621,7 +700,7 @@ function PaymentLink({ tenantId, listingId, listedPrice }) {
           />
           <button
             type="button"
-            disabled={create.isPending || !phone.trim()}
+            disabled={create.isPending || !phone.trim() || (options.length > 0 && !variant)}
             onClick={() => create.mutate()}
             className="rounded-pill bg-green px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
           >

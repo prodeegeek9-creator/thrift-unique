@@ -10,6 +10,7 @@ import { tenantScope } from '../../lib/queryKeys.js';
 import { useAuth } from '../../lib/AuthContext.jsx';
 import { useMyProfile } from '../../lib/profile.js';
 import DetailsForm from '../../components/DetailsForm.jsx';
+import StockSettings from '../../components/StockSettings.jsx';
 import PhotoRequirements, { PhotoRequirementsLocked } from '../../components/PhotoRequirements.jsx';
 
 export default function Settings() {
@@ -129,6 +130,8 @@ export default function Settings() {
           </p>
         )}
       </form>
+
+      {tenant ? <StockSettings tenantId={tenant.id} canEdit={isOwner || role === 'manager'} /> : null}
 
       {/* Thrift stores only: a brand sells its own stock, nobody brings it
           items. The AI photo check is a plan feature (migration 0042); a

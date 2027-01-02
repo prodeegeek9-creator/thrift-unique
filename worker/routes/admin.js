@@ -794,7 +794,7 @@ async function resolveDispute(request, cfg, op, disputeId) {
 
   const order = await db(cfg).one(
     'orders',
-    `id=eq.${dispute.order_id}&select=id,tenant_id,order_code,product_id,buyer_id,amount,commission,status,escrow_status,confirmed_at,payment_ref,paid_at`
+    `id=eq.${dispute.order_id}&select=id,tenant_id,order_code,product_id,variant_id,variant_name,buyer_id,amount,commission,status,escrow_status,confirmed_at,payment_ref,paid_at`
   );
 
   let moved = null;
@@ -991,7 +991,7 @@ async function refundFromConsole(request, cfg, op, orderId) {
 
   const order = await db(cfg).one(
     'orders',
-    `id=eq.${orderId}&select=id,tenant_id,order_code,product_id,buyer_id,amount,status,escrow_status,payment_ref,paid_at`
+    `id=eq.${orderId}&select=id,tenant_id,order_code,product_id,variant_id,variant_name,buyer_id,amount,status,escrow_status,payment_ref,paid_at`
   );
   if (!order) return json({ error: 'No such order' }, 404);
 
